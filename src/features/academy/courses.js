@@ -1,6 +1,8 @@
 import { AcademyError, transaction } from './database.js';
+import { randomUUID } from 'node:crypto';
+import { academyRichField, httpsAcademyUrl } from './richText.js';
 
-const columns = 'c.id, c.title, c.slug, c.status, c.description, c.visibility';
+const columns = 'c.id, c.title, c.slug, c.status, c.description, c.description_html AS "descriptionHtml", c.visibility, c.cover_url AS "coverUrl", c.require_all_lessons AS "requireAllLessons", c.require_all_assignments AS "requireAllAssignments", c.certificate_enabled AS "certificateEnabled"';
 const assignedTutor = 'EXISTS (SELECT 1 FROM academy.course_tutors t WHERE t.course_id = c.id AND t.user_id = $1)';
 const manages = `(c.created_by = $1 OR ${assignedTutor})`;
 
@@ -60,10 +62,12 @@ function audit(client, actor, action, courseId, subjectUserId = null) {
 export async function createCourse(db, actor, input) {
   editor(actor);
   const [title, slug] = courseFields(input);
+  const description = academyRichField(input, 'description', 12000, { required: false });
   return transaction(db, async client => {
     const { rows: [course] } = await client.query(
-      'INSERT INTO academy.courses (title, slug, created_by) VALUES ($1,$2,$3) RETURNING id,title,slug,status,description,visibility',
-      [title, slug, actor.id],
+      `INSERT INTO academy.courses AS c (title, slug, created_by, description, description_html)
+       VALUES ($1,$2,$3,$4,$5) RETURNING ${columns}`,
+      [title, slug, actor.id, description.text, description.html],
     );
     await audit(client, actor, 'course.created', course.id);
     return course;
@@ -125,19 +129,57 @@ export async function removeCourseMember(db, actor, courseId, userId, kind) {
 export async function updateCourse(db, actor, courseId, input) {
   editor(actor);
   const [title, slug] = courseFields(input);
-  const description = input?.description;
-  if (typeof description !== 'string' || description.length > 12000) {
-    throw new AcademyError(400, 'Enter a course description of up to 12,000 characters.');
-  }
+  const description = academyRichField(input, 'description', 12000, { required: false });
+  const cover = input?.coverUrl ? httpsAcademyUrl(input.coverUrl) : null;
+  if (input?.coverUrl && !cover) throw new AcademyError(400, 'Use a complete HTTPS cover image address.');
   if (!['public', 'private'].includes(input.visibility)) throw new AcademyError(400, 'Choose a valid course visibility.');
   return transaction(db, async client => {
     await requireCourse(client, actor, courseId, { edit: true, lock: true });
     const { rows: [course] } = await client.query(
-      `UPDATE academy.courses SET title = $1, slug = $2, description = $3, visibility = $4
-       WHERE id = $5 RETURNING id, title, slug, status, description, visibility`,
-      [title, slug, description.trim(), input.visibility, courseId],
+      `UPDATE academy.courses c SET title=$1,slug=$2,description=$3,description_html=$4,visibility=$5,
+       cover_url=CASE WHEN $7 THEN $8 ELSE cover_url END,require_all_lessons=coalesce($9,require_all_lessons),
+       require_all_assignments=coalesce($10,require_all_assignments),certificate_enabled=coalesce($11,certificate_enabled)
+       WHERE id=$6 RETURNING ${columns}`,
+      [title, slug, description.text, description.html, input.visibility, courseId, Object.hasOwn(input,'coverUrl'), cover,
+        ...['requireAllLessons','requireAllAssignments','certificateEnabled'].map((key) => typeof input[key] === 'boolean' ? input[key] : null)],
     );
     await audit(client, actor, 'course.updated', courseId);
+    return course;
+  });
+}
+
+export async function duplicateCourse(db, actor, courseId) {
+  return transaction(db, async (client) => {
+    const original = await requireCourse(client, actor, courseId, { edit: true, lock: true });
+    const { rows: [course] } = await client.query(
+      `INSERT INTO academy.courses AS c(title,slug,description,description_html,estimated_minutes,cover_url,
+        require_all_lessons,require_all_assignments,certificate_enabled,created_by)
+      SELECT $2,$3,description,description_html,estimated_minutes,cover_url,require_all_lessons,require_all_assignments,certificate_enabled,$4
+      FROM academy.courses WHERE id=$1 RETURNING ${columns}`,
+      [courseId, original.title.slice(0, 153) + ' · Copy', original.slug.slice(0, 143).replace(/-$/, '') + '-copy-' + randomUUID().slice(0, 8), actor.id]);
+    const { rows: modules } = await client.query('SELECT * FROM academy.modules WHERE course_id=$1 ORDER BY position', [courseId]);
+    const lessonsById = new Map();
+    for (const module of modules) {
+      const { rows: [unit] } = await client.query(
+        'INSERT INTO academy.modules(course_id,position,title,description,description_html,estimated_minutes) VALUES($1,$2,$3,$4,$5,$6) RETURNING id',
+        [course.id,module.position,module.title,module.description,module.description_html,module.estimated_minutes]);
+      const { rows: lessons } = await client.query('SELECT * FROM academy.lessons WHERE module_id=$1', [module.id]);
+      for (const lesson of lessons) {
+        const { rows: [copy] } = await client.query(
+          'INSERT INTO academy.lessons(module_id,position,title,instructions,instructions_html) VALUES($1,$2,$3,$4,$5) RETURNING id',
+          [unit.id,lesson.position,lesson.title,lesson.instructions,lesson.instructions_html]);
+        lessonsById.set(lesson.id,copy.id);
+        await client.query(`INSERT INTO academy.lesson_teaching_notes(lesson_id,notes,criteria,quiz,revision_script)
+          SELECT $2,notes,criteria,quiz,revision_script FROM academy.lesson_teaching_notes WHERE lesson_id=$1`, [lesson.id,copy.id]);
+      }
+    }
+    const { rows: assignments } = await client.query('SELECT * FROM academy.assignments WHERE course_id=$1', [courseId]);
+    for (const assignment of assignments) {
+      await client.query(
+        'INSERT INTO academy.assignments(course_id,lesson_id,title,instructions,instructions_html,max_marks) VALUES($1,$2,$3,$4,$5,$6)',
+        [course.id, lessonsById.get(assignment.lesson_id) ?? null, assignment.title, assignment.instructions, assignment.instructions_html, assignment.max_marks]);
+    }
+    await audit(client,actor,'course.duplicated',course.id);
     return course;
   });
 }
