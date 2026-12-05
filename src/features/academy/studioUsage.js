@@ -17,20 +17,23 @@ export function studioUuid(value) {
 
 export async function studioSettings(db, lock = false) {
   const { rows: [row] } = await db.query('SELECT * FROM academy.ai_settings WHERE id=true' + (lock ? ' FOR UPDATE' : ''), []);
-  return { enabled: row.enabled, model: row.model || configuredModel(), dailyCents: row.daily_cents, monthlyCents: row.monthly_cents };
+  return { enabled: row.enabled, model: row.model || configuredModel(), dailyCents: row.daily_cents,
+    monthlyCents: row.monthly_cents, hourlyLimit: row.hourly_request_limit };
 }
 
 export async function updateStudioSettings(db, actor, value) {
   requireStaff(actor, true);
-  const { enabled, model, dailyCents, monthlyCents } = value ?? {};
+  const { enabled, model, dailyCents, monthlyCents, hourlyLimit } = value ?? {};
   if (typeof enabled !== 'boolean' || !Object.hasOwn(academyModels, model) ||
     !Number.isInteger(dailyCents) || dailyCents < 1 || dailyCents > 50000 ||
-    !Number.isInteger(monthlyCents) || monthlyCents < dailyCents || monthlyCents > 100000) {
+    !Number.isInteger(monthlyCents) || monthlyCents < dailyCents || monthlyCents > 100000 ||
+    (hourlyLimit !== undefined && (!Number.isInteger(hourlyLimit) || hourlyLimit < 1 || hourlyLimit > 60))) {
     throw new AcademyError(400, 'Choose an available model and valid daily and monthly budgets.');
   }
   return transaction(db, async (client) => {
-    await client.query('UPDATE academy.ai_settings SET enabled=$1,model=$2,daily_cents=$3,monthly_cents=$4,updated_by=$5,updated_at=now() WHERE id=true',
-      [enabled, model, dailyCents, monthlyCents, actor.id]);
+    await client.query(`UPDATE academy.ai_settings SET enabled=$1,model=$2,daily_cents=$3,monthly_cents=$4,
+       updated_by=$5,updated_at=now(),hourly_request_limit=coalesce($6,hourly_request_limit) WHERE id=true`,
+      [enabled, model, dailyCents, monthlyCents, actor.id, hourlyLimit ?? null]);
     await client.query("INSERT INTO academy.audit_events(actor_id,action) VALUES($1,'ai.settings.updated')", [actor.id]);
     return studioSettings(client);
   });
@@ -86,7 +89,7 @@ async function reserve(db, actor, input, courseId, kind, key, reuse, provider) {
          coalesce(sum(billed_nanos) FILTER (WHERE created_at >= date_trunc('month',now(),'UTC')),0)::float8 AS monthly
        FROM academy.ai_generations WHERE created_at >= least(date_trunc('month',now(),'UTC'),now()-interval '1 hour')`, [actor.id]);
     const monthCost = usage.monthly;
-    if (usage.hourly >= 8) throw new AcademyError(429, 'You have reached the eight-draft hourly limit.');
+    if (usage.hourly >= settings.hourlyLimit) throw new AcademyError(429, 'You have reached your hourly draft limit.');
     if (usage.daily + estimate > settings.dailyCents * 10000000 || monthCost + estimate > settings.monthlyCents * 10000000) {
       throw new AcademyError(429, 'This request would exceed the Academy AI budget.');
     }

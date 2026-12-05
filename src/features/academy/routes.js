@@ -73,7 +73,7 @@ export function academyRouter({ authenticate = requirePortalAuth, users = usersR
     }));
   }
 
-  router.use(contentRouter({ database, handle }));
+  router.use(contentRouter({ database, handle, users }));
   registerAssignments(router, database, handle, drive);
   registerMaterials(router, database, handle, drive);
   registerGeneration(router, database, handle, generator);
