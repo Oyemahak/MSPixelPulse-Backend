@@ -55,5 +55,10 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.0",
     "nodemon": "^3.1.4"
+  },
+  "overrides": {
+    "sanitize-html": {
+      "htmlparser2": "10.1.0"
+    }
   }
 }

@@ -1,9 +1,8 @@
-import { readFile } from 'node:fs/promises';
-import PptxGenJS from 'pptxgenjs';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { AcademyError } from './database.js';
+import PptxGenJS from './powerpoint.cjs';
+import logo from './logo.cjs';
 
-const logoFile = new URL('./assets/mspixelpulse-mark.png', import.meta.url);
 const brand = { midnight: '151326', violet: '5D49A2', ink: '211D34', muted: '4C4565', paper: 'FAF8FF', tint: 'EEE8FB' };
 const ink = rgb(0.13, 0.11, 0.2);
 const violet = rgb(0.36, 0.28, 0.63);
@@ -15,7 +14,7 @@ async function presentation(course, module, slides) {
   pptx.title = module;
   pptx.subject = course;
   pptx.lang = 'en-CA';
-  const mark = 'image/png;base64,' + (await readFile(logoFile)).toString('base64');
+  const mark = 'image/png;base64,' + logo.toString('base64');
   const cover = pptx.addSlide();
   cover.background = { color: brand.midnight };
   cover.addImage({ data: mark, x: .78, y: .55, w: .57, h: .57 });
@@ -101,13 +100,13 @@ async function handout(course, module, body) {
   pdf.setAuthor('MSPixelPulse Academy');
   const normal = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-  const logo = await pdf.embedPng(await readFile(logoFile));
+  const mark = await pdf.embedPng(logo);
   let page;
   let cursor;
   function nextPage() {
     page = pdf.addPage([612, 792]);
     page.drawRectangle({ x: 0, y: 729, width: 612, height: 63, color: rgb(.08, .07, .15) });
-    page.drawImage(logo, { x: 42, y: 745, width: 28, height: 28 });
+    page.drawImage(mark, { x: 42, y: 745, width: 28, height: 28 });
     page.drawText('MSPixelPulse Academy', { x: 80, y: 753, size: 13, font: bold, color: rgb(1, 1, 1) });
     page.drawText(String(pdf.getPageCount()), { x: 552, y: 30, size: 10, font: normal, color: violet });
     cursor = 696;
