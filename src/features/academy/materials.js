@@ -6,6 +6,7 @@ import { audit, childId, requireLesson } from './content.js';
 import { requireCourse } from './courses.js';
 import { AcademyError, transaction } from './database.js';
 import { httpsAcademyUrl } from './richText.js';
+import { requireLessonProgression } from './progression.js';
 
 const scope = 'academy-material';
 const fileTypes = new Map([
@@ -18,6 +19,7 @@ const fileTypes = new Map([
 ]);
 const materialFields = 'id, name, mime_type AS "mimeType", size_bytes AS "size"';
 const lessonMaterialFields = materialFields + ', url, created_at, position';
+const previewType = /^(application\/pdf|image\/(jpeg|png|webp|gif)|video\/mp4|audio\/(mpeg|mp4|wav))$/;
 
 export const academyDriveStorage = {
   async folder() {
@@ -139,11 +141,13 @@ export function registerMaterials(router, database, handle, drive = academyDrive
     const db = database();
     const materials = await transaction(db, async (client) => {
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
-      await requireCourse(client, req.academyActor, courseId);
+      const course = await requireCourse(client, req.academyActor, courseId);
       await requireLesson(client, courseId, lessonId);
+      await requireLessonProgression(client, req.academyActor, course, lessonId);
       const { rows } = await client.query(
         `SELECT ${lessonMaterialFields} FROM academy.materials WHERE lesson_id=$1 ORDER BY position NULLS LAST,created_at,id`, [lessonId]);
-      return rows.map(({ url, position, created_at, ...file }) => url ? { ...file, url } : file);
+      return rows.filter(({ url, mimeType }) => req.academyActor.role !== 'student' || url || previewType.test(mimeType))
+        .map(({ url, position, created_at, ...file }) => url ? { ...file, url } : file);
     });
     res.json({ materials });
   }));
@@ -215,19 +219,25 @@ export function registerMaterials(router, database, handle, drive = academyDrive
     });
     res.status(204).end();
   }));
-  router.get(path + '/:materialId/download', handle(async (req, res) => {
+  for (const mode of ['download','preview']) router.get(path + '/:materialId/' + mode, handle(async (req, res) => {
     const { courseId, lessonId, materialId } = req.params;
     const file = await transaction(database(), async (client) => {
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
-      await requireCourse(client, req.academyActor, courseId);
+      const course = await requireCourse(client, req.academyActor, courseId);
       await requireLesson(client, courseId, lessonId);
+      await requireLessonProgression(client, req.academyActor, course, lessonId);
       const { rows: [file] } = await client.query(
-        'SELECT drive_file_id,name FROM academy.materials WHERE id=$1 AND lesson_id=$2',
+        'SELECT drive_file_id,name,mime_type FROM academy.materials WHERE id=$1 AND lesson_id=$2',
         [childId(materialId), lessonId]);
       if (!file?.drive_file_id) throw new AcademyError(404, 'File not found.');
+      if (req.academyActor.role === 'student' && !previewType.test(file.mime_type)) {
+        throw new AcademyError(404, 'File not found.');
+      }
+      if (mode === 'preview' && !previewType.test(file.mime_type)) throw new AcademyError(415, 'A preview is unavailable for this file.');
       return file;
     });
-    res.attachment(file.name).type('application/octet-stream');
+    if (mode === 'download') res.attachment(file.name).type('application/octet-stream');
+    else res.set('Content-Disposition','inline').set('X-Content-Type-Options','nosniff').type(file.mime_type);
     if (req.method === 'HEAD') return res.end();
     const stream = await drive.download(file.drive_file_id);
     await pipeline(stream, res);

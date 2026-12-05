@@ -4,8 +4,11 @@ import { AcademyError, academyDatabase, transaction } from './database.js';
 import { requireCourse } from './courses.js';
 import { requireLesson } from './content.js';
 import { createCertificatePdf, sampleCertificate } from './certificatePdf.js';
+import { sessionPayments, updateSessionPayment } from './sessionPayments.js';
+import { changeRecurrence, createRecurrence, listRecurrences, refreshRecurringClasses } from './recurrences.js';
+import { calendarStatus, syncCalendarSession } from './academyCalendar.js';
 import {
-  audit, boundedText, changeSession, createSession, directory, enrollments, payments, recordAttendance,
+  audit, boundedText, changeSession, createSession, directory, enrollStudent, enrollments, payments, recordAttendance,
   recordPayment, requireAdmin, requireEnrollment, saveTutorProfile, sessions, updateEnrollment, uuid, voidPayment,
 } from './operationsData.js';
 
@@ -140,9 +143,27 @@ export function registerOperations(router, database, handle, users) {
   read('/overview', (db, actor) => overview(db, users, actor));
   read('/directory/:role', (db, actor, req) => directory(db, users, actor, req.params.role));
   write('put', '/tutors/:id', (db, actor, req) => saveTutorProfile(db, users, actor, req.params.id, req.body));
-  read('/enrollments', enrollments);
+  read('/enrollments', async (db,actor) => {
+    const rows = await enrollments(db,actor);
+    if (actor.role !== 'tutor') return rows;
+    const ids = [...new Set(rows.map(({user_id}) => user_id))];
+    const people = new Map(await Promise.all(ids.map(async (id) => {
+      const user = await users.findById(id);
+      return [id,user?.name || 'Student'];
+    })));
+    return rows.map((row) => ({ ...row,student_name:people.get(row.user_id) }));
+  });
+  write('post', '/enrollments', (db,actor,req) => enrollStudent(db,users,actor,req.body),201);
   write('put', '/enrollments/:courseId/:studentId', (db, actor, req) => updateEnrollment(db, users, actor, req.params.courseId, req.params.studentId, req.body));
-  read('/sessions', sessions);
+  read('/sessions', async (db, actor) => {
+    await refreshRecurringClasses(db, actor);
+    return sessions(db, actor);
+  });
+  read('/recurrences', listRecurrences);
+  read('/calendar-status', calendarStatus);
+  write('post', '/recurrences', (db, actor, req) => createRecurrence(db,users,actor,req.body), 201);
+  write('patch', '/recurrences/:id', (db, actor, req) => changeRecurrence(db,actor,req.params.id,req.body));
+  write('post', '/sessions/:id/calendar-sync', (db,actor,req) => syncCalendarSession(db,actor,req.params.id));
   write('post', '/sessions', (db, actor, req) => createSession(db, users, actor, req.body), 201);
   write('patch', '/sessions/:id', (db, actor, req) => changeSession(db, actor, req.params.id, req.body));
   write('put', '/sessions/:id/attendance/:studentId', (db, actor, req) => recordAttendance(db, actor, req.params.id, req.params.studentId, req.body));
@@ -182,6 +203,9 @@ export function registerOperations(router, database, handle, users) {
     });
   });
   read('/payments', payments);
+  read('/session-payments', sessionPayments);
+  write('put', '/session-payments/:sessionId/:studentId',
+    (db, actor, req) => updateSessionPayment(db, actor, req.params.sessionId, req.params.studentId, req.body));
   write('post', '/payments', (db, actor, req) => recordPayment(db, actor, req.body), 201);
   write('patch', '/payments/:id/void', (db, actor, req) => voidPayment(db, actor, req.params.id, req.body));
   read('/certificates', certificates);

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { AcademyError, transaction } from './database.js';
 import { requireCourse } from './courses.js';
 import { academyRichField } from './richText.js';
+import { requireLessonProgression, studentProgression } from './progression.js';
 
 function titleField(body) {
   const title = typeof body?.title === 'string' ? body.title.trim() : '';
@@ -36,11 +37,15 @@ export async function requireLesson(db, courseId, lessonId) {
 export async function readOutline(db, actor, courseId) {
   return transaction(db, async client => {
     await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
-    await requireCourse(client, actor, courseId);
+    const course = await requireCourse(client, actor, courseId);
+    const states = actor.role === 'student' ? await studentProgression(client, course, actor.id) : null;
     const {rows} = await client.query(
-      `SELECT m.id AS module_id, m.title AS module_title, m.description, m.description_html,
+      `SELECT m.id AS module_id, m.title AS module_title, m.description, m.description_html, m.estimated_minutes,
         l.id, l.title, l.instructions, l.instructions_html,
-        p.completed_at FROM academy.modules m LEFT JOIN academy.lessons l ON l.module_id = m.id
+        p.completed_at,
+        (SELECT count(*)::int FROM academy.materials f WHERE f.lesson_id=l.id) AS material_count,
+        (SELECT count(*)::int FROM academy.assignments a WHERE a.lesson_id=l.id AND a.course_id=m.course_id) AS assignment_count
+        FROM academy.modules m LEFT JOIN academy.lessons l ON l.module_id = m.id
         LEFT JOIN academy.lesson_progress p ON p.lesson_id = l.id AND p.user_id = $2
         WHERE m.course_id = $1 ORDER BY m.position, l.position`, [courseId, actor.id]);
     const modules = new Map();
@@ -48,13 +53,26 @@ export async function readOutline(db, actor, courseId) {
       if (!modules.has(row.module_id)) {
         modules.set(row.module_id, {
           id: row.module_id, title: row.module_title, description: row.description,
-          descriptionHtml: row.description_html, lessons: [],
+          descriptionHtml: row.description_html, estimatedMinutes: row.estimated_minutes, lessons: [],
         });
       }
-      if (row.id) modules.get(row.module_id).lessons.push({
-        id: row.id, title: row.title, instructions: row.instructions,
-        instructionsHtml: row.instructions_html, completedAt: row.completed_at,
-      });
+      if (row.id) {
+        const state = states?.get(row.id);
+        modules.get(row.module_id).lessons.push({
+          id: row.id, title: row.title,
+          ...(!state?.locked && {
+            instructions: row.instructions, instructionsHtml: row.instructions_html,
+            ...(!states && { materialCount: row.material_count, assignmentCount: row.assignment_count }),
+          }),
+          completedAt: row.completed_at, ...state,
+        });
+      }
+    }
+    if (states) for (const module of modules.values()) {
+      if (module.lessons.length && module.lessons.every(({ locked }) => locked)) {
+        delete module.description;
+        delete module.descriptionHtml;
+      }
     }
     return {modules: Array.from(modules.values())};
   });
@@ -152,13 +170,55 @@ async function reorderOutline(db, actor, courseId, moduleId, body) {
 export async function completeLesson(db, actor, courseId, lessonId) {
   if (actor.role !== 'student') throw new AcademyError(403, 'Student access required.');
   return transaction(db, async client => {
-    await requireCourse(client, actor, courseId, {lock:true});
+    const course = await requireCourse(client, actor, courseId, {lock:true});
     await requireLesson(client, courseId, lessonId);
+    const state = await requireLessonProgression(client, actor, course, lessonId);
+    if (state && !state.canComplete) throw new AcademyError(409, 'Submit your homework before marking this lesson complete.');
     await client.query('INSERT INTO academy.lesson_progress(lesson_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [lessonId, actor.id]);
   });
 }
 
-export function contentRouter({database, handle}) {
+export async function unlockThroughLesson(db, actor, courseId, lessonId, body) {
+  const { studentId, reason } = body ?? {};
+  if (typeof studentId !== 'string' || !studentId.trim() || studentId.length > 128 ||
+      typeof reason !== 'string' || !reason.trim() || reason.length > 300) {
+    throw new AcademyError(400, 'Choose a student and enter a short reason for unlocking.');
+  }
+  return transaction(db, async client => {
+    await requireEditableCourse(client, actor, courseId);
+    await requireLesson(client, courseId, lessonId);
+    const { rows: [membership] } = await client.query(
+      `SELECT assigned_tutor_id FROM academy.enrollments
+       WHERE course_id=$1 AND user_id=$2 AND status='active' FOR UPDATE`, [courseId, studentId]);
+    if (!membership || (actor.role === 'tutor' && membership.assigned_tutor_id && membership.assigned_tutor_id !== actor.id)) {
+      throw new AcademyError(404, 'Student enrollment not found.');
+    }
+    const inserted = await client.query(
+      `INSERT INTO academy.lesson_progression_overrides(course_id,student_id,lesson_id,granted_by,reason)
+       VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING lesson_id`,
+      [courseId, studentId, lessonId, actor.id, reason.trim()]);
+    if (inserted.rows.length) {
+      await client.query(
+        "INSERT INTO academy.audit_events(actor_id,course_id,subject_user_id,action) VALUES($1,$2,$3,'lesson.progression_override')",
+        [actor.id, courseId, studentId]);
+    }
+  });
+}
+
+async function listProgressionStudents(db, users, actor, courseId) {
+  await requireCourse(db, actor, courseId, { edit: true });
+  const { rows } = await db.query(
+    `SELECT user_id FROM academy.enrollments WHERE course_id=$1 AND status='active'
+      AND ($2::boolean OR assigned_tutor_id IS NULL OR assigned_tutor_id=$3) ORDER BY enrolled_at,user_id`,
+    [courseId, actor.role === 'admin', actor.id]);
+  const students = await Promise.all(rows.map(async ({ user_id: id }) => {
+    const user = await users.findById(id);
+    return { id, name: user?.name || 'Student ' + id };
+  }));
+  return students;
+}
+
+export function contentRouter({database, handle, users}) {
   const router = Router();
   router.get('/courses/:courseId/outline', handle(async (req,res) => {
     res.json(await readOutline(database(), req.academyActor, req.params.courseId));
@@ -185,6 +245,13 @@ export function contentRouter({database, handle}) {
   }));
   router.put('/courses/:courseId/lessons/:lessonId/completion', handle(async (req,res) => {
     await completeLesson(database(), req.academyActor, req.params.courseId, req.params.lessonId);
+    res.status(204).end();
+  }));
+  router.get('/courses/:courseId/progression/students', handle(async (req, res) => {
+    res.json({ students: await listProgressionStudents(database(), users, req.academyActor, req.params.courseId) });
+  }));
+  router.put('/courses/:courseId/lessons/:lessonId/progression-override', handle(async (req, res) => {
+    await unlockThroughLesson(database(), req.academyActor, req.params.courseId, req.params.lessonId, req.body);
     res.status(204).end();
   }));
   return router;

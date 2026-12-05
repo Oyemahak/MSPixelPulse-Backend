@@ -8,6 +8,7 @@ import { academyModels, checkClaude, claudeConfigured } from './claude.js';
 import { studioInput, validateStudioResult, readableDraft } from './studioContent.js';
 import { requireStaff, studioSettings, studioUsage, studioUuid, generateStudioDraft, updateStudioSettings } from './studioUsage.js';
 import { studioFile } from './studioDocuments.js';
+import { registerStudioProposals } from './studioProposals.js';
 
 async function savedGeneration(db, actor, id) {
   requireStaff(actor);
@@ -86,6 +87,7 @@ async function attachGenerated(db, actor, job, request, file) {
 }
 
 export function registerGeneration(router, database, handle, generator) {
+  registerStudioProposals(router, database, handle, savedGeneration);
   router.get('/courses/:courseId/draft-tools', handle(async (req, res) => {
     const db = database();
     await requireCourse(db, req.academyActor, req.params.courseId, { edit: true });

@@ -1,8 +1,9 @@
 import { AcademyError, transaction } from './database.js';
 import { randomUUID } from 'node:crypto';
 import { academyRichField, httpsAcademyUrl } from './richText.js';
+import { progressionModes } from './progression.js';
 
-const columns = 'c.id, c.title, c.slug, c.status, c.description, c.description_html AS "descriptionHtml", c.visibility, c.cover_url AS "coverUrl", c.require_all_lessons AS "requireAllLessons", c.require_all_assignments AS "requireAllAssignments", c.certificate_enabled AS "certificateEnabled"';
+const columns = 'c.id, c.title, c.slug, c.status, c.description, c.description_html AS "descriptionHtml", c.visibility, c.cover_url AS "coverUrl", c.require_all_lessons AS "requireAllLessons", c.require_all_assignments AS "requireAllAssignments", c.certificate_enabled AS "certificateEnabled", c.progression_mode AS "progressionMode"';
 const assignedTutor = 'EXISTS (SELECT 1 FROM academy.course_tutors t WHERE t.course_id = c.id AND t.user_id = $1)';
 const manages = `(c.created_by = $1 OR ${assignedTutor})`;
 
@@ -131,6 +132,8 @@ export async function updateCourse(db, actor, courseId, input) {
   const [title, slug] = courseFields(input);
   const description = academyRichField(input, 'description', 12000, { required: false });
   const cover = input?.coverUrl ? httpsAcademyUrl(input.coverUrl) : null;
+  const mode = input?.progressionMode;
+  if (mode !== undefined && !progressionModes.includes(mode)) throw new AcademyError(400, 'Choose a valid learning progression rule.');
   if (input?.coverUrl && !cover) throw new AcademyError(400, 'Use a complete HTTPS cover image address.');
   if (!['public', 'private'].includes(input.visibility)) throw new AcademyError(400, 'Choose a valid course visibility.');
   return transaction(db, async client => {
@@ -138,10 +141,12 @@ export async function updateCourse(db, actor, courseId, input) {
     const { rows: [course] } = await client.query(
       `UPDATE academy.courses c SET title=$1,slug=$2,description=$3,description_html=$4,visibility=$5,
        cover_url=CASE WHEN $7 THEN $8 ELSE cover_url END,require_all_lessons=coalesce($9,require_all_lessons),
-       require_all_assignments=coalesce($10,require_all_assignments),certificate_enabled=coalesce($11,certificate_enabled)
+       require_all_assignments=coalesce($10,require_all_assignments),certificate_enabled=coalesce($11,certificate_enabled),
+       progression_mode=coalesce($12,progression_mode)
        WHERE id=$6 RETURNING ${columns}`,
       [title, slug, description.text, description.html, input.visibility, courseId, Object.hasOwn(input,'coverUrl'), cover,
-        ...['requireAllLessons','requireAllAssignments','certificateEnabled'].map((key) => typeof input[key] === 'boolean' ? input[key] : null)],
+        ...['requireAllLessons','requireAllAssignments','certificateEnabled'].map((key) => typeof input[key] === 'boolean' ? input[key] : null),
+        mode ?? null],
     );
     await audit(client, actor, 'course.updated', courseId);
     return course;
@@ -153,8 +158,8 @@ export async function duplicateCourse(db, actor, courseId) {
     const original = await requireCourse(client, actor, courseId, { edit: true, lock: true });
     const { rows: [course] } = await client.query(
       `INSERT INTO academy.courses AS c(title,slug,description,description_html,estimated_minutes,cover_url,
-        require_all_lessons,require_all_assignments,certificate_enabled,created_by)
-      SELECT $2,$3,description,description_html,estimated_minutes,cover_url,require_all_lessons,require_all_assignments,certificate_enabled,$4
+        require_all_lessons,require_all_assignments,certificate_enabled,created_by,progression_mode)
+      SELECT $2,$3,description,description_html,estimated_minutes,cover_url,require_all_lessons,require_all_assignments,certificate_enabled,$4,progression_mode
       FROM academy.courses WHERE id=$1 RETURNING ${columns}`,
       [courseId, original.title.slice(0, 153) + ' · Copy', original.slug.slice(0, 143).replace(/-$/, '') + '-copy-' + randomUUID().slice(0, 8), actor.id]);
     const { rows: modules } = await client.query('SELECT * FROM academy.modules WHERE course_id=$1 ORDER BY position', [courseId]);

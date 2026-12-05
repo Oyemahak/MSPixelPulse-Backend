@@ -76,6 +76,13 @@ function torontoToday(now = new Date()) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
+export function validPaymentDate(date) {
+  const valid = typeof date === 'string' && /^\d{4}-\d\d-\d\d$/.test(date) &&
+    Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date);
+  if (!valid || date > torontoToday()) throw new AcademyError(400, 'Choose the date the payment was received.');
+  return date;
+}
+
 export async function usersInRole(users, role) {
   const rows = [];
   for (let page = 1; ; page += 1) {
@@ -135,7 +142,7 @@ export async function requireEnrollment(db, courseId, studentId, { lock = false 
   return row;
 }
 
-async function requireTutor(db, users, courseId, tutorId) {
+export async function requireTutor(db, users, courseId, tutorId) {
   const user = await users.findById(tutorId, { fresh: true });
   if (!accountAccessState(user).allowed || !['admin', 'tutor'].includes(user.role)) {
     throw new AcademyError(400, 'Choose an active tutor or administrator.');
@@ -150,14 +157,44 @@ async function requireTutor(db, users, courseId, tutorId) {
   return user;
 }
 
-export async function updateEnrollment(db, users, actor, courseId, studentId, input) {
-  requireAdmin(actor);
-  identifier(studentId, 'student');
+function enrollmentSettings(input) {
   const tutorId = input?.tutorId ? identifier(input.tutorId, 'tutor') : null;
   const plannedMinutes = integer(input?.plannedMinutes, 15, 60000, 'Planned training minutes', { optional: true });
   const hourlyRate = integer(input?.hourlyRateCents, 0, 1000000, 'Hourly rate', { optional: true });
   const fixedPrice = integer(input?.fixedPriceCents, 0, 10000000, 'Fixed price', { optional: true });
   if (hourlyRate !== null && fixedPrice !== null) throw new AcademyError(400, 'Choose one pricing method.');
+  return { tutorId,plannedMinutes,hourlyRate,fixedPrice };
+}
+
+export async function enrollStudent(db,users,actor,input) {
+  requireAdmin(actor);
+  const courseId = uuid(input?.courseId,'Course');
+  const studentId = identifier(input?.studentId,'student');
+  const { tutorId,plannedMinutes,hourlyRate,fixedPrice } = enrollmentSettings(input);
+  const learner = await users.findById(studentId,{ fresh:true });
+  if (!accountAccessState(learner).allowed || learner.role !== 'student') throw new AcademyError(400,'Choose an active student.');
+  if (tutorId) {
+    const tutor = await users.findById(tutorId,{ fresh:true });
+    if (!accountAccessState(tutor).allowed || !['admin','tutor'].includes(tutor.role)) throw new AcademyError(400,'Choose an active tutor.');
+  }
+  return transaction(db,async (client) => {
+    const course = await requireCourse(client,actor,courseId,{ edit:true,lock:true });
+    if (course.status === 'archived') throw new AcademyError(409,'Reopen the course before enrolling a student.');
+    const saved = await client.query(`INSERT INTO academy.enrollments
+      (course_id,user_id,assigned_tutor_id,planned_minutes,hourly_rate_cents,fixed_price_cents)
+      VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(course_id,user_id) DO NOTHING RETURNING user_id`,
+    [courseId,studentId,tutorId,plannedMinutes,hourlyRate,fixedPrice]);
+    if (!saved.rows.length) throw new AcademyError(409,'This student already has an enrollment. Open it to change the details.');
+    if (tutorId) await client.query('INSERT INTO academy.course_tutors(course_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[courseId,tutorId]);
+    await audit(client,actor,'student.enrolled',courseId,studentId);
+    return { courseId,studentId };
+  });
+}
+
+export async function updateEnrollment(db, users, actor, courseId, studentId, input) {
+  requireAdmin(actor);
+  identifier(studentId, 'student');
+  const { tutorId,plannedMinutes,hourlyRate,fixedPrice } = enrollmentSettings(input);
   await transaction(db, async (client) => {
     await requireCourse(client, actor, courseId, { edit: true, lock: true });
     await requireEnrollment(client, courseId, studentId, { lock: true });
@@ -180,6 +217,9 @@ export async function enrollments(db, actor) {
       JOIN academy.sessions s ON s.id=a.session_id
       WHERE a.attendance='present' AND s.state<>'cancelled'
       GROUP BY a.course_id, a.student_id
+    ), hourly AS (
+      SELECT course_id, student_id, sum(billed_cents)::bigint AS billed
+      FROM academy.hourly_session_bills GROUP BY course_id, student_id
     ), receipts AS (
       SELECT course_id, student_id, SUM(amount_cents)::bigint AS paid
       FROM academy.payments WHERE voided_at IS NULL GROUP BY course_id, student_id
@@ -189,6 +229,7 @@ export async function enrollments(db, actor) {
       COALESCE(e.hourly_rate_cents,CASE WHEN e.fixed_price_cents IS NULL THEN c.hourly_rate_cents END) AS hourly_rate_cents,
       e.fixed_price_cents, c.title, c.status AS course_status,
       COALESCE(training.minutes,0) AS completed_minutes,
+      COALESCE(hourly.billed,0) AS hourly_billed_cents,
       COALESCE(receipts.paid,0) AS paid_cents,
       (SELECT count(*)::int FROM academy.lesson_progress p JOIN academy.lessons l ON l.id=p.lesson_id
         JOIN academy.modules m ON m.id=l.module_id WHERE p.user_id=e.user_id AND m.course_id=e.course_id) AS completed_lessons,
@@ -196,19 +237,20 @@ export async function enrollments(db, actor) {
         WHERE m.course_id=e.course_id) AS total_lessons
     FROM academy.enrollments e JOIN academy.courses c ON c.id=e.course_id
     LEFT JOIN training ON training.course_id=e.course_id AND training.student_id=e.user_id
+    LEFT JOIN hourly ON hourly.course_id=e.course_id AND hourly.student_id=e.user_id
     LEFT JOIN receipts ON receipts.course_id=e.course_id AND receipts.student_id=e.user_id
     WHERE ${scope}
     ORDER BY c.title, e.user_id
   `, actor.role === 'admin' ? [] : [actor.id]);
 
-  return rows.map((row) => {
+  return rows.map(({ hourly_billed_cents: hourlyBilled, ...row }) => {
     if (actor.role === 'tutor') {
       const { hourly_rate_cents: _hourly, fixed_price_cents: _fixed, paid_cents: _paid, ...academic } = row;
       return academic;
     }
     const billed = row.fixed_price_cents !== null
       ? (row.completed_minutes > 0 ? row.fixed_price_cents : 0)
-      : Math.round(row.completed_minutes * (row.hourly_rate_cents ?? 0) / 60);
+      : Number(hourlyBilled);
     const paid = Number(row.paid_cents);
     return {
       ...row, paid_cents: paid, billed_cents: billed,
@@ -218,13 +260,13 @@ export async function enrollments(db, actor) {
 }
 
 export async function sessions(db, actor) {
-  const visibility = actor.role === 'admin' ? 'TRUE' : actor.role === 'tutor' ? roleCourse : `a.student_id=$1
+  const visibility = actor.role === 'admin' ? 'TRUE' : actor.role === 'tutor' ? 's.tutor_id=$1' : `a.student_id=$1
     AND c.status='published' AND EXISTS (
       SELECT 1 FROM academy.enrollments e
       WHERE e.course_id=s.course_id AND e.user_id=$1 AND e.status IN ('active', 'completed')
     )`;
   const { rows } = await db.query(`
-    SELECT s.id, s.course_id, s.module_id, s.tutor_id, s.starts_at, s.scheduled_minutes, s.delivery, s.location, s.state,
+    SELECT s.id, s.course_id, s.module_id, s.tutor_id, s.starts_at, s.scheduled_minutes, s.delivery, s.location, s.state,s.recurring_schedule_id,
       c.title, m.title AS module_title,
       jsonb_agg(jsonb_build_object('id', a.student_id, 'attendance', a.attendance, 'actualMinutes', a.actual_minutes)
         ORDER BY a.student_id) AS attendees
@@ -251,7 +293,7 @@ async function findSession(db, sessionId, { lock = false } = {}) {
   return session;
 }
 
-async function checkSchedule(client, startsAt, minutes, tutorId, studentIds, excludedId) {
+export async function checkSchedule(client, startsAt, minutes, tutorId, studentIds, excludedId) {
   const identities = [...new Set([tutorId, ...studentIds])].sort();
   for (const id of identities) {
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended('academy.schedule.' || $1, 0))", [id]);
@@ -282,10 +324,10 @@ function scheduleFields(body) {
 }
 
 export async function createSession(db, users, actor, input) {
-  requireAdmin(actor);
   const courseId = uuid(input?.courseId, 'Course');
   const moduleId = input?.moduleId ? uuid(input.moduleId, 'Module') : null;
   const tutorId = identifier(input?.tutorId, 'tutor');
+  if (actor.role !== 'admin' && !(actor.role === 'tutor' && actor.id === tutorId)) throw new AcademyError(403,'Teaching access required.');
   const studentIds = Array.isArray(input?.studentIds)
     ? [...new Set(input.studentIds.map((id) => identifier(id, 'student')))].sort()
     : [];
@@ -322,10 +364,10 @@ export async function createSession(db, users, actor, input) {
 }
 
 export async function changeSession(db, actor, sessionId, input) {
-  requireAdmin(actor);
   const action = option(input?.action, ['reschedule','cancel'], 'class action');
   return transaction(db, async (client) => {
     const session = await findSession(client, sessionId, { lock: true });
+    if (actor.role !== 'admin' && !(actor.role === 'tutor' && actor.id === session.tutor_id)) throw new AcademyError(403,'Teaching access required.');
     if (session.state === 'cancelled') throw new AcademyError(409, 'This class is already cancelled.');
     const roster = await client.query('SELECT student_id, attendance FROM academy.session_attendees WHERE session_id=$1', [sessionId]);
     if (roster.rows.some((student) => student.attendance !== 'pending')) {
@@ -359,13 +401,25 @@ export async function recordAttendance(db, actor, sessionId, studentId, input) {
     if (session.state === 'cancelled' || new Date(session.starts_at) > new Date()) {
       throw new AcademyError(409, 'Attendance can only be recorded after the class begins.');
     }
+    const { rows: [attendee] } = await client.query(`SELECT a.attendance,a.actual_minutes,
+      CASE WHEN e.fixed_price_cents IS NULL THEN coalesce(e.hourly_rate_cents,c.hourly_rate_cents) END AS hourly_rate,
+      EXISTS(SELECT 1 FROM academy.payments p WHERE p.session_id=a.session_id AND p.student_id=a.student_id
+        AND p.voided_at IS NULL) AS paid
+      FROM academy.session_attendees a
+      JOIN academy.enrollments e ON e.course_id=a.course_id AND e.user_id=a.student_id
+      JOIN academy.courses c ON c.id=a.course_id
+      WHERE a.session_id=$1 AND a.student_id=$2`, [sessionId, studentId]);
+    if (!attendee) throw new AcademyError(404, 'Student is not booked in this class.');
+    if (attendee.paid && (attendee.attendance !== outcome || attendee.actual_minutes !== minutes)) {
+      throw new AcademyError(409, 'Void the class payment before changing the recorded attendance or duration.');
+    }
     const { rows: [record] } = await client.query(
-      `UPDATE academy.session_attendees SET attendance=$3, actual_minutes=$4, confirmed_at=now(), confirmed_by=$5
+      `UPDATE academy.session_attendees SET attendance=$3, actual_minutes=$4, confirmed_at=now(), confirmed_by=$5,
+        billing_hourly_rate_cents=CASE WHEN $3='present' THEN coalesce(billing_hourly_rate_cents,$6) ELSE NULL END
        WHERE session_id=$1 AND student_id=$2
        RETURNING student_id, attendance, actual_minutes`,
-      [sessionId, studentId, outcome, minutes, actor.id],
+      [sessionId, studentId, outcome, minutes, actor.id, attendee.hourly_rate],
     );
-    if (!record) throw new AcademyError(404, 'Student is not booked in this class.');
     await audit(client, actor, 'session.attendance_recorded', session.course_id, studentId);
     return record;
   });
@@ -375,7 +429,7 @@ export async function payments(db, actor) {
   if (actor.role === 'tutor') throw new AcademyError(403, 'Billing access is restricted.');
   const admin = actor.role === 'admin';
   const { rows } = await db.query(`
-    SELECT p.id, p.course_id, p.student_id, p.amount_cents, p.paid_at, p.method,
+    SELECT p.id, p.course_id, p.student_id, p.session_id, p.amount_cents, p.paid_at, p.method,
       ${admin ? 'p.notes, p.void_reason,' : ''} p.voided_at, c.title
     FROM academy.payments p JOIN academy.courses c ON c.id=p.course_id
     WHERE ${admin ? 'TRUE' : 'p.student_id=$1 AND p.voided_at IS NULL'}
@@ -390,10 +444,7 @@ export async function recordPayment(db, actor, body) {
   const courseId = uuid(body?.courseId, 'Course');
   const studentId = identifier(body?.studentId, 'student');
   const cents = integer(body?.amountCents, 1, 10000000, 'Amount in cents');
-  const date = body?.paidAt;
-  const validDate = typeof date === 'string' && /^\d{4}-\d\d-\d\d$/.test(date)
-    && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date);
-  if (!validDate || date > torontoToday()) throw new AcademyError(400, 'Choose the date the payment was received.');
+  const date = validPaymentDate(body?.paidAt);
   const method = option(body?.method, ['cash','e_transfer','card','other'], 'payment method');
   const notes = boundedText(body?.notes, 500, 'payment notes');
 
@@ -407,7 +458,7 @@ export async function recordPayment(db, actor, body) {
     if (!inserted.rows.length) {
       const existing = await client.query(
         `SELECT id FROM academy.payments
-         WHERE id=$1 AND course_id=$2 AND student_id=$3 AND amount_cents=$4 AND paid_at=$5
+         WHERE id=$1 AND course_id=$2 AND student_id=$3 AND amount_cents=$4 AND paid_at=$5 AND session_id IS NULL
            AND method=$6 AND notes=$7 AND recorded_by=$8`,
         [id, courseId, studentId, cents, date, method, notes, actor.id],
       );
@@ -424,6 +475,8 @@ export async function voidPayment(db, actor, id, input) {
   uuid(id, 'Payment');
   const reason = boundedText(input?.reason, 500, 'a reason for voiding the payment', { required: true });
   await transaction(db, async (client) => {
+    const { rows: [payment] } = await client.query('SELECT session_id FROM academy.payments WHERE id=$1', [id]);
+    if (payment?.session_id) await findSession(client, payment.session_id, { lock: true });
     const { rows: [row] } = await client.query(
       `UPDATE academy.payments SET voided_at=now(), voided_by=$2, void_reason=$3
        WHERE id=$1 AND voided_at IS NULL RETURNING course_id, student_id`,
