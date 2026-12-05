@@ -27,8 +27,9 @@ Updated December 5, 2026. The Academy administration route is
   and an authorized signature.
 - Course Studio creates editable drafts under server-side model settings,
   budget caps and a per-staff quota of eight requests an hour. It produces
-  editable PowerPoint and PDF files. A staff member reviews generated material
-  before saving it to the course. The lesson editor can request a single draft.
+  editable PowerPoint and PDF files, quiz drafts and structured visual lesson
+  blocks. Studio can ask a clarifying question under the same budget. Staff
+  review generated material before saving it to the course.
 - Digital Life Mastery has ten visual lessons, ten quizzes of ten questions,
   and ten editable PowerPoints with private slide-rendered previews. Teaching
   notes and original presentation files use staff-only access. Enrollment is
@@ -97,3 +98,15 @@ propose a ten-question quiz using the existing Studio budget and review step. Op
 Calendar sync uses a separately authorized dedicated calendar.
 
 See the [owner guide](OWNER_GUIDE.md) for the live screens and setup steps.
+
+## Studio and lesson interface
+
+The Studio composer groups the prompt, context and request type. Staff can
+attach, replace, restore or discard reviewed visual blocks. Supported visual
+formats include walkthroughs, comparisons and checklists. Image generation
+requires a separate provider. Quiz review uses the original question version
+for earlier attempts.
+
+Digital Life Mastery uses a branded course header, visual lesson cards and
+icon cues in the featured PowerPoint walkthroughs. Staff uploads use the
+Academy file picker and the existing private Drive authorization path.

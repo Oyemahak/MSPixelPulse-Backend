@@ -1,12 +1,36 @@
 import { AcademyError } from './database.js';
-import { gradeQuiz, studentQuizQuestions, validateQuizQuestions } from './quizQuestions.js';
+import { answerLabel, gradeQuiz, studentQuizQuestions, validateQuizQuestions } from './quizQuestions.js';
 
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const attemptColumns = `a.id, a.attempt AS "attemptNumber", a.student_id AS "studentId", a.score,
-  a.submitted_at AS "submittedAt", q.version_id AS "versionId", q.answers, q.feedback`;
+  a.submitted_at AS "submittedAt", q.version_id AS "versionId", q.answers, q.feedback, v.questions`;
+const attemptSource = `academy.assignment_quiz_attempts q JOIN academy.assignment_attempts a ON a.id=q.attempt_id
+  JOIN academy.assignment_quiz_versions v ON v.id=q.version_id AND v.assignment_id=q.assignment_id`;
 
-function attemptResult(attempt) {
-  return { ...attempt, totalPoints: 100, completed: true };
+function attemptResult({ questions, ...attempt }) {
+  const questionById = new Map(questions.map((question) => [question.id, question]));
+  const feedback = attempt.feedback.map((item) => {
+    const original = questionById.get(item.questionId);
+    if (!original) return item;
+    const submittedAnswer = attempt.answers[item.questionId];
+    const correctAnswer = item.correctAnswer ?? original.answer;
+    const image = original.imageUrl ? { imageUrl: original.imageUrl, imageAlt: original.imageAlt } : {};
+    const icons = original.type === 'image_choice' ? {
+      submittedIcon: original.options.find(({ id }) => id === submittedAnswer)?.icon,
+      correctIcon: original.options.find(({ id }) => id === correctAnswer)?.icon,
+    } : {};
+    return {
+      prompt: original.prompt,
+      points: original.points,
+      explanation: original.explanation,
+      correctAnswerLabel: answerLabel(original, correctAnswer),
+      submittedAnswerLabel: answerLabel(original, submittedAnswer),
+      ...item,
+      ...image,
+      ...icons,
+    };
+  });
+  return { ...attempt, feedback, totalPoints: 100, completed: true };
 }
 
 async function currentQuiz(client, assignmentId) {
@@ -24,7 +48,7 @@ export async function viewQuiz(client, actor, assignmentId) {
     SELECT 1 FROM academy.enrollments e WHERE e.course_id=a.course_id AND e.user_id=a.student_id
     AND (e.assigned_tutor_id IS NULL OR e.assigned_tutor_id=$2))` : '';
   const { rows } = await client.query(`SELECT ${attemptColumns}
-    FROM academy.assignment_quiz_attempts q JOIN academy.assignment_attempts a ON a.id=q.attempt_id
+    FROM ${attemptSource}
     WHERE q.assignment_id=$1 ${filter} ORDER BY a.submitted_at DESC,a.attempt DESC,a.id`,
     student || tutor ? [assignmentId, actor.id] : [assignmentId]);
   return {
@@ -62,7 +86,7 @@ export async function submitQuiz(client, actor, courseId, assignmentId, input) {
   const key = [assignmentId, actor.id, idempotencyKey];
   const serialized = JSON.stringify(answers);
   const { rows: [previous] } = await client.query(`SELECT ${attemptColumns}, q.answers=$4::jsonb AS unchanged
-    FROM academy.assignment_quiz_attempts q JOIN academy.assignment_attempts a ON a.id=q.attempt_id
+    FROM ${attemptSource}
     WHERE q.assignment_id=$1 AND q.student_id=$2 AND q.request_key=$3`, [...key, serialized]);
   if (previous) {
     const { unchanged, ...attempt } = previous;
@@ -84,5 +108,5 @@ export async function submitQuiz(client, actor, courseId, assignmentId, input) {
     [saved.id, assignmentId, actor.id, versionId, idempotencyKey, serialized, JSON.stringify(feedback)]);
   await client.query('INSERT INTO academy.audit_events(actor_id,course_id,action,subject_user_id) VALUES($1,$2,$3,$1)',
     [actor.id, courseId, 'quiz.submitted']);
-  return { attempt: attemptResult({ ...saved, versionId, answers, feedback }) };
+  return { attempt: attemptResult({ ...saved, versionId, answers, feedback, questions: quiz.questions }) };
 }

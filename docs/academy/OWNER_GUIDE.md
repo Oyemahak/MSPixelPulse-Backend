@@ -44,18 +44,25 @@ choice, ordered steps, matching or a short answer. Add an explanation for
 each answer. Choose **Draft with Claude** for a proposal you can review and
 edit before publishing. Manual entry remains available.
 
-Students open **My Homework** to submit. Scores, correct answers and
-explanations appear after submission. A submitted quiz opens the next
+Students open **My Homework** to submit. Each review card shows the selected
+answer, correct answer, points and explanation. **Continue learning** opens
+the next available lesson. A submitted quiz opens the next
 lesson in assignment progression mode. Existing work remains under
 submission history. If a student needs access ahead of the sequence, open
 the target lesson and choose **Unlock for a student** with a reason.
 
 ## Draft with Claude
 
-Open **AI Course Studio**, choose a course or select the new course option,
-and describe the content you want. The quick actions select output formats.
-For an existing course, choose a lesson for context. Review and edit the draft.
+Open **AI Course Studio**, choose a context and request type, then describe
+what you want. Studio can ask one clarifying question when the request leaves
+a consequential choice open. Answer it, then review and edit the draft.
 
+- **Visuals** drafts interactive step cards, comparisons and checklists.
+  Review and edit the blocks before attaching them to a lesson. The reviewed
+  draft also supports replacing and restoring a block. Course and slide
+  images need an approved image source.
+- **Quiz** drafts questions for review in the quiz builder. Publishing
+  remains a staff action.
 - **Save as private course draft** creates a new unpublished course.
 - **PowerPoint** or **PDF** exports a generated document. **Attach** adds the
   chosen document to a lesson.

@@ -7,6 +7,98 @@ const brand = { midnight: '151326', violet: '5D49A2', ink: '211D34', muted: '4C4
 const ink = rgb(0.13, 0.11, 0.2);
 const violet = rgb(0.36, 0.28, 0.63);
 
+const teachingIcons = [
+  [/\bairdrop\b/i, 'transfer'], [/\bshare\b/i, 'share'],
+  [/\b(iphone|phone)\b/i,'phone'], [/\bmac\b/i,'computer'],
+  [/\b(calendar|due|reminders?)\b/i,'calendar'],
+  [/\b(public start|destination|route|travel time)\b/i,'route'],
+  [/\b(subject|message|sender|response)\b/i,'message'],
+  [/\b(review|check|done|status|result)\b/i,'check'],
+  [/\b(paper|pdf|scan|attachment|draft|file|downloads?)\b/i,'document'],
+];
+
+function addTeachingIcon(slide, types, label, x, y, size) {
+  const name = teachingIcons.find(([pattern]) => pattern.test(label))?.[1] || 'document';
+  const ink = brand.violet;
+  const shape = (type,left,top,width,height,fill = false) => slide.addShape(type,{
+    x:x + left * size,y:y + top * size,w:width * size,h:height * size,
+    line:{ color:ink,width:1.3 },fill:{ color:ink,transparency:fill ? 0 : 100 },
+  });
+  const line = (left,top,right,bottom) => slide.addShape(types.line,{
+    x:x + left * size,y:y + Math.min(top,bottom) * size,w:(right - left) * size,h:Math.abs(bottom - top) * size,
+    flipV:bottom < top,line:{ color:ink,width:1.3 },
+  });
+  switch (name) {
+    case 'phone':
+      shape(types.roundRect,.25,.06,.5,.87);
+      line(.41,.77,.59,.77);
+      break;
+    case 'computer':
+      shape(types.rect,.09,.12,.82,.56);
+      line(.5,.68,.5,.85);
+      line(.26,.85,.74,.85);
+      break;
+    case 'calendar':
+      shape(types.rect,.12,.23,.76,.64);
+      line(.12,.42,.88,.42);
+      line(.32,.09,.32,.31);
+      line(.68,.09,.68,.31);
+      break;
+    case 'message':
+      shape(types.rect,.1,.24,.8,.55);
+      line(.1,.24,.5,.56);
+      line(.5,.56,.9,.24);
+      break;
+    case 'transfer':
+      shape(types.ellipse,.10,.10,.8,.8);
+      shape(types.ellipse,.28,.28,.44,.44);
+      shape(types.ellipse,.46,.46,.08,.08,true);
+      break;
+    case 'share':
+      line(.5,.1,.5,.67);
+      line(.28,.32,.5,.1);
+      line(.5,.1,.72,.32);
+      line(.18,.66,.18,.88);
+      line(.18,.88,.82,.88);
+      line(.82,.66,.82,.88);
+      break;
+    case 'route':
+      shape(types.ellipse,.12,.65,.18,.18);
+      line(.28,.71,.72,.29);
+      shape(types.ellipse,.70,.15,.18,.18);
+      break;
+    case 'camera':
+      shape(types.roundRect,.09,.29,.82,.51);
+      shape(types.ellipse,.35,.38,.30,.30);
+      line(.22,.19,.43,.19);
+      break;
+    case 'crop':
+      line(.25,.07,.25,.75);
+      line(.25,.75,.93,.75);
+      line(.07,.25,.75,.25);
+      line(.75,.25,.75,.93);
+      break;
+    case 'warning':
+      shape(types.triangle,.08,.09,.84,.80);
+      line(.50,.36,.50,.62);
+      shape(types.ellipse,.48,.71,.04,.04,true);
+      break;
+    case 'spark':
+      shape(types.star4,.10,.10,.80,.80);
+      break;
+    case 'check':
+      shape(types.ellipse,.10,.10,.8,.8);
+      line(.27,.50,.44,.67);
+      line(.44,.67,.73,.34);
+      break;
+    default:
+      shape(types.rect,.22,.09,.56,.82);
+      line(.35,.41,.66,.41);
+      line(.35,.56,.66,.56);
+      line(.35,.71,.60,.71);
+  }
+}
+
 async function presentation(course, module, slides) {
   const pptx = new PptxGenJS();
   pptx.layout = 'LAYOUT_WIDE';
@@ -46,7 +138,7 @@ async function presentation(course, module, slides) {
   for (const [index, label] of example.entries()) {
     const y = 2.39 + .91 * index;
     shape(cover, roundRect, 8.06, y, 4.17, .69, index % 2 ? green : brand.tint);
-    words(cover, String(index + 1), 8.19, y, .62, .69, { color: brand.violet, fontSize: 19, bold: true, align: 'center' });
+    addTeachingIcon(cover, pptx.ShapeType, label, 8.25, y + .145, .39);
     words(cover, label, 8.99, y + .06, 2.98, .57, { fontSize: 19, bold: true });
   }
   words(cover, 'Illustrated walkthrough', 8.06, 5.47, 4.17, .22, { color: 'E9E2FF', fontSize: 11 });
@@ -65,6 +157,7 @@ async function presentation(course, module, slides) {
         shape(slide, roundRect, x, 1.8, span, 1.73, stepIndex % 2 ? green : brand.tint);
         shape(slide, ellipse, x + .21, 2.02, .43, .43, brand.violet);
         words(slide, String(stepIndex + 1), x + .21, 2.02, .43, .43, { color: surface, fontSize: 15, bold: true, align: 'center' });
+        if (section === featured) addTeachingIcon(slide, pptx.ShapeType, step, x + span - .75, 2.02, .46);
         words(slide, step, x + .22, 2.56, span - .44, .74, { fontSize: 22, bold: true });
         if (stepIndex < flow.length - 1) shape(slide, chevron, x + span + .08, 2.51, .17, .29, brand.violet);
       }

@@ -5,10 +5,12 @@ import { requireLesson } from './content.js';
 import { googleDrive } from '../../google/drive.js';
 import { academyDriveStorage } from './materials.js';
 import { academyModels, checkClaude, claudeConfigured } from './claude.js';
-import { quizDraftInput, studioInput, validateStudioResult, readableDraft } from './studioContent.js';
+import { quizDraftInput, studioInput, studioPromptInput, validateStudioResult, readableDraft } from './studioContent.js';
 import { requireStaff, studioSettings, studioUsage, studioUuid, generateStudioDraft, updateStudioSettings } from './studioUsage.js';
 import { studioFile } from './studioDocuments.js';
 import { registerStudioProposals } from './studioProposals.js';
+import { registerStudioVisuals } from './studioVisuals.js';
+import { resolveStudioContext } from './studioContext.js';
 
 async function savedGeneration(db, actor, id) {
   requireStaff(actor);
@@ -86,6 +88,10 @@ async function attachGenerated(db, actor, job, request, file) {
 
 export function registerGeneration(router, database, handle, generator) {
   registerStudioProposals(router, database, handle, savedGeneration);
+  registerStudioVisuals(router, database, handle);
+  const fixtureProvider = (method) => generator?.[method] && {
+    ready: () => generator.ready(), generate: (message) => generator[method](message),
+  };
   router.get('/courses/:courseId/draft-tools', handle(async (req, res) => {
     const db = database();
     await requireCourse(db, req.academyActor, req.params.courseId, { edit: true });
@@ -113,34 +119,50 @@ export function registerGeneration(router, database, handle, generator) {
     const actor = req.academyActor;
     const course = await requireCourse(db, actor, req.params.courseId, { edit: true });
     if (course.status === 'archived') throw new AcademyError(409, 'Reopen this course to draft a quiz.');
+    const context = req.body?.context ? await resolveStudioContext(db, actor, course.id, req.body.context) : null;
+    const request = req.body?.prompt != null ? studioPromptInput(req.body, context) : null;
     let lesson;
-    if (req.body?.lessonId) {
+    if (context) {
+      lesson = { title: context.title, instructions: context.source };
+    } else if (req.body?.lessonId) {
       const { id } = await requireLesson(db, course.id, req.body.lessonId);
       const { rows: [selected] } = await db.query('SELECT title,instructions FROM academy.lessons WHERE id=$1', [id]);
       lesson = selected;
     }
-    const input = quizDraftInput(req.body?.topic, lesson);
-    const fixtureProvider = generator?.quizDraft && { ready: () => generator.ready(), generate: generator.quizDraft };
-    res.json(await generateStudioDraft(db, actor, input, {
+    const input = quizDraftInput(req.body?.topic || (request && !lesson ? request.prompt.slice(0, 160) : ''), lesson);
+    res.json(await generateStudioDraft(db, actor, request ? { ...input, ...request } : input, {
       courseId: course.id, kind: 'quiz', requestKey: req.body?.requestKey, reuse: !req.body?.regenerate,
-    }, fixtureProvider));
+    }, fixtureProvider('quizDraft')));
   }));
   router.get('/studio/status', handle(async (req, res) => {
     requireStaff(req.academyActor);
     const settings = await studioSettings(database());
-    res.json({ enabled: settings.enabled && claudeConfigured(settings.model), model: settings.model });
+    res.json({ enabled: settings.enabled && (generator?.studioDraft ? generator.ready() : claudeConfigured(settings.model)), model: settings.model });
   }));
+  for (const [path, kind, method] of [['brief', 'brief', 'studioBrief'], ['visuals', 'visual', 'studioVisual']]) {
+    router.post(`/studio/${path}`, handle(async (req, res) => {
+      const db = database();
+      const actor = req.academyActor;
+      requireStaff(actor);
+      const courseId = req.body?.courseId || null;
+      const context = await resolveStudioContext(db, actor, courseId, req.body?.context);
+      const input = studioPromptInput(req.body, context);
+      res.json(await generateStudioDraft(db, actor, input, {
+        courseId, kind, requestKey: req.body?.requestKey, reuse: !req.body?.regenerate,
+      }, fixtureProvider(method)));
+    }));
+  }
   router.post('/studio/generate', handle(async (req, res) => {
     const db = database();
     const actor = req.academyActor;
     requireStaff(actor);
-    const input = studioInput(req.body);
     const courseId = req.body?.courseId || null;
-    if (courseId) {
-      const course = await requireCourse(db, actor, courseId, { edit: true });
-      if (course.status === 'archived') throw new AcademyError(409, 'Reopen the course before generating a draft.');
-    }
-    res.json(await generateStudioDraft(db, actor, input, { courseId, requestKey: req.body?.requestKey, reuse: !req.body?.regenerate }));
+    const context = await resolveStudioContext(db, actor, courseId, req.body?.context);
+    const request = req.body?.prompt != null ? studioPromptInput(req.body, context) : null;
+    const input = studioInput({ ...req.body, title: req.body?.title || (request && context?.title),
+      topic: req.body?.topic || request?.prompt.slice(0, 180) });
+    res.json(await generateStudioDraft(db, actor, request ? { ...input, ...request } : input,
+      { courseId, requestKey: req.body?.requestKey, reuse: !req.body?.regenerate }, fixtureProvider('studioDraft')));
   }));
   router.post('/studio/drafts/:id/save', handle(async (req, res) => {
     res.status(201).json({ course: await applyDraft(database(), req.academyActor, req.params.id, req.body) });
