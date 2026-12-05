@@ -27,7 +27,9 @@ async function callClaude(path, body, timeout = 35000) {
       signal: AbortSignal.timeout(timeout),
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': process.env.ANTHROPIC_API_KEY.trim(),
+        ...(path === 'organizations/me'
+          ? { Authorization: 'Bearer ' + process.env.ANTHROPIC_API_KEY.trim() }
+          : { 'x-api-key': process.env.ANTHROPIC_API_KEY.trim() }),
         'anthropic-version': '2026-10-21',
       },
       ...(body && { body: JSON.stringify(body) }),
@@ -46,9 +48,13 @@ async function callClaude(path, body, timeout = 35000) {
 }
 
 export async function checkClaude(model) {
-  if (!claudeConfigured(model)) return false;
-  const data = await callClaude('models/' + encodeURIComponent(model), null, 8000);
-  return data.id === model;
+  if (!claudeConfigured(model)) return { connected: false, organization: null };
+  const [data, organization] = await Promise.all([
+    callClaude('models/' + encodeURIComponent(model), null, 8000),
+    callClaude('organizations/me', null, 8000).catch(() => null),
+  ]);
+  const name = typeof organization?.name === 'string' ? organization.name.trim().slice(0, 160) : null;
+  return { connected: data.id === model, organization: name || null };
 }
 
 export function generateWithClaude(body) {
