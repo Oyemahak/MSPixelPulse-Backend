@@ -1,11 +1,8 @@
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { AcademyError } from './database.js';
+import PptxGenJS from './powerpoint.cjs';
 
-// Use the CommonJS build because the package's ESM entry has a .js extension
-// without a corresponding package type in Vercel's function bundle.
-const PptxGenJS = createRequire(import.meta.url)('pptxgenjs');
 const logoFile = new URL('./assets/mspixelpulse-mark.png', import.meta.url);
 const brand = { midnight: '151326', violet: '5D49A2', ink: '211D34', muted: '4C4565', paper: 'FAF8FF', tint: 'EEE8FB' };
 const ink = rgb(0.13, 0.11, 0.2);
