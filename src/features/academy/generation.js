@@ -154,6 +154,6 @@ export function registerGeneration(router, database, handle, generator) {
   router.post('/studio/settings/check', handle(async (req, res) => {
     requireStaff(req.academyActor, true);
     const { model } = await studioSettings(database());
-    res.json({ connected: await checkClaude(model), model });
+    res.json({ ...(await checkClaude(model)), model });
   }));
 }
