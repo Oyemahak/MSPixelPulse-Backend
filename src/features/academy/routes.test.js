@@ -1,16 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { Readable } from 'node:stream';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
 import { academyRouter } from './routes.js';
 import { migrate } from '../../../scripts/academy/migrate.mjs';
 
 test('Academy course lifecycle uses PostgreSQL and scopes every role', async t => {
+  const previousSecret = process.env.JWT_SECRET;
+  process.env.JWT_SECRET = 'academy-http-fixture-signing-key';
+  t.after(() => {
+    if (previousSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousSecret;
+  });
   const sql = new PGlite();
   t.after(() => sql.close());
   const client = { query: (statement, values) => values ? sql.query(statement, values) : sql.exec(statement), release() {} };
   await migrate(client);
+  let driveFile;
   const router = academyRouter({
     authenticate: (req, res, next) => {
       const id = req.get('x-fixture-user');
@@ -19,6 +27,19 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
       next();
     },
     database: () => ({ ...client, connect: async () => client }),
+    drive: {
+      folder: async () => 'private-academy-folder',
+      async start({ name, parentId, mimeType, size, appProperties }) {
+        driveFile = { name, parents: [parentId], mimeType, size, appProperties: { ...appProperties, mspixelpulseManaged: 'true' } };
+        return { uploadUrl: 'https://drive.example.test/upload' };
+      },
+      metadata: async (id) => id === 'uploaded-fixture' ? driveFile : { ...driveFile, parents: ['another-folder'] },
+      download: async () => Readable.from(['fixture-body']),
+    },
+    generator: {
+      ready: () => true,
+      draft: async (topic) => 'Practice with ' + topic,
+    },
     users: { async findById(id, options) {
       assert.equal(options.fresh, true);
       return ['student', 'other-student', 'other-tutor'].includes(id)
@@ -37,7 +58,8 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
       headers: { 'Content-Type': 'application/json', ...(role ? { 'x-fixture-user': role } : {}) },
       body: JSON.stringify(body),
     });
-    return { code: response.status, data: response.status === 204 ? null : await response.json() };
+    const json = response.headers.get('content-type')?.includes('application/json');
+    return { code: response.status, data: response.status === 204 ? null : json ? await response.json() : await response.text() };
   }
 
   const details = { title: 'Disposable course', slug: 'disposable-course' };
@@ -67,15 +89,42 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
   const lesson = await request('tutor', 'POST', course + '/modules/' + createdModule.data.id + '/lessons',
     { title: 'First lesson', instructions: 'Read the guide and practice.' });
   assert.equal(lesson.code, 201);
+  const lessonPath = course + '/lessons/' + lesson.data.id;
+  const materialsPath = lessonPath + '/materials';
+  const upload = await request('tutor', 'POST', materialsPath + '/upload', { name: 'notes.pdf', size: 12 });
+  assert.equal(upload.code, 200);
+  assert.equal(upload.data.mimeType, 'application/pdf');
+  const finish = { token: upload.data.token, driveId: 'uploaded-fixture' };
+  assert.equal((await request('admin', 'POST', materialsPath + '/complete', finish)).code, 403);
+  assert.equal((await request('tutor', 'POST', materialsPath + '/complete', { ...finish, driveId: 'wrong-fixture' })).code, 400);
+  const material = await request('tutor', 'POST', materialsPath + '/complete', finish);
+  assert.equal(material.code, 201);
+  assert.equal((await request('tutor', 'POST', materialsPath + '/complete', finish)).data.id, material.data.id);
+  assert.deepEqual(Object.keys(material.data).sort(), ['id', 'mimeType', 'name', 'size']);
+  assert.equal((await request('student', 'GET', materialsPath)).code, 404);
+  assert.equal((await request('other-tutor', 'POST', materialsPath + '/upload', { name: 'notes.pdf', size: 12 })).code, 404);
+  assert.equal((await request('tutor', 'POST', materialsPath + '/upload', { name: 'notes.html', size: 12 })).code, 415);
+  const generatePath = course + '/generate-lesson';
+  assert.equal((await request('student', 'POST', generatePath, { topic: 'Passwords' })).code, 403);
+  for (let count = 0; count < 8; count += 1) {
+    assert.deepEqual((await request('tutor', 'POST', generatePath, { topic: 'Folders' })).data, { instructions: 'Practice with Folders' });
+  }
+  assert.equal((await request('tutor', 'POST', generatePath, { topic: 'Folders' })).code, 429);
   assert.equal((await request('student', 'GET', course + '/outline')).code, 404);
   assert.equal((await request('admin', 'PUT', course + '/tutors', { userId: 'other-tutor' })).code, 204);
   assert.equal((await request('other-tutor', 'PATCH', course + '/status', { status: 'published' })).code, 200);
   assert.deepEqual(await ids('other-tutor'), [id]);
   assert.deepEqual(await ids('student'), [id]);
   assert.deepEqual(await ids('other-student'), []);
-  assert.equal((await request('student', 'PUT', course + '/lessons/' + lesson.data.id + '/completion', {})).code, 204);
+  assert.equal((await request('tutor', 'PUT', lessonPath, { title: 'Updated lesson', instructions: 'Read the updated guide.' })).code, 200);
+  assert.equal((await request('student', 'PUT', lessonPath + '/completion', {})).code, 204);
   const outline = await request('student', 'GET', course + '/outline');
   assert.ok(outline.data.modules[0].lessons[0].completedAt);
+  assert.equal(outline.data.modules[0].lessons[0].title, 'Updated lesson');
+  assert.deepEqual((await request('student', 'GET', materialsPath)).data.materials, [material.data]);
+  const downloadPath = materialsPath + '/' + material.data.id + '/download';
+  assert.equal((await request('student', 'GET', downloadPath)).data, 'fixture-body');
+  assert.equal((await request('other-student', 'GET', downloadPath)).code, 404);
 
   const assignmentPath = course + '/assignments';
   const assignmentFields = { title: 'Practice task', instructions: 'Describe what you learned.', maxMarks: 10 };
@@ -117,7 +166,7 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
   const { rows } = await sql.query('SELECT action,subject_user_id FROM academy.audit_events WHERE course_id = $1', [id]);
   assert.deepEqual(rows.map(r => r.action).sort(), [
     'assignment.created', 'assignment.graded', 'assignment.needs_revision', 'assignment.submitted', 'assignment.submitted',
-    'course.archived', 'course.created', 'course.published', 'lesson.created', 'module.created',
+    'course.archived', 'course.created', 'course.published', 'lesson.created', 'lesson.updated', 'material.added', 'module.created',
     'student.assigned', 'student.assigned', 'student.removed', 'tutor.assigned',
   ]);
   assert.deepEqual(rows.filter(row => row.action === 'student.assigned').map(row => row.subject_user_id).sort(),

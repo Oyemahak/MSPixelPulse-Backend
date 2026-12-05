@@ -1,11 +1,9 @@
 # MSPixelPulse Academy roadmap
 
-1. **Complete course authoring and private materials.** Extend editing and
-   ordering for lessons and modules, expose course details and membership
-   removal in the portal, and attach private Drive files. Use the existing
-   managed-file workflow and require current role and course access before
-   issuing a download. Test both allowed and denied access before adding
-   learner uploads.
+1. **Extend course and file management.** Add lesson and module ordering,
+   membership removal controls, and file replacement in the portal. The
+   current release supports adding files and editing lessons while the
+   course stays live.
 2. **Expand assessments and progress.** Add assignment attachments, tutor
    review by student name, course completion rules, quizzes and assessment
    records. Verify permitted uploads and immutable submission history.

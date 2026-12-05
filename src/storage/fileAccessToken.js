@@ -14,14 +14,14 @@ export function verifyDriveFileAccess(token, fileId) {
   }
 }
 
-export function signDriveUploadCompletion(payload, expiresInSeconds = 30 * 60) {
-  return jwt.sign({ scope: 'drive-upload', ...payload }, jwtSecret(), { expiresIn: expiresInSeconds });
+export function signDriveUploadCompletion(payload, expiresInSeconds = 30 * 60, scope = 'drive-upload') {
+  return jwt.sign({ ...payload, scope }, jwtSecret(), { expiresIn: expiresInSeconds });
 }
 
-export function verifyDriveUploadCompletion(token) {
+export function verifyDriveUploadCompletion(token, scope = 'drive-upload') {
   try {
     const payload = jwt.verify(String(token || ''), jwtSecret());
-    return payload?.scope === 'drive-upload' ? payload : null;
+    return payload?.scope === scope ? payload : null;
   } catch {
     return null;
   }

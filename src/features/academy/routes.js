@@ -5,11 +5,13 @@ import { usersRepository } from '../../repositories/users.repository.js';
 import { AcademyError, academyDatabase } from './database.js';
 import { registerAssignments } from './assignments.js';
 import { contentRouter } from './content.js';
+import { registerMaterials } from './materials.js';
+import { registerGeneration } from './generation.js';
 import { addCourseMember, createCourse, listCourses, removeCourseMember, setCourseStatus, updateCourse } from './courses.js';
 
 const handle = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-export function academyRouter({ authenticate = requirePortalAuth, users = usersRepository, database = academyDatabase } = {}) {
+export function academyRouter({ authenticate = requirePortalAuth, users = usersRepository, database = academyDatabase, drive, generator } = {}) {
   const router = Router();
   router.use((_req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
@@ -64,8 +66,11 @@ export function academyRouter({ authenticate = requirePortalAuth, users = usersR
 
   router.use(contentRouter({ database, handle }));
   registerAssignments(router, database, handle);
+  registerMaterials(router, database, handle, drive);
+  registerGeneration(router, database, handle, generator);
 
-  router.use((error, _req, res, _next) => {
+  router.use((error, _req, res, next) => {
+    if (res.headersSent) return next(error);
     if (error instanceof AcademyError) return res.status(error.status).json({ message: error.message });
     if (error.code === '23505') return res.status(409).json({ message: 'This course URL is already in use.' });
     return res.status(503).json({ message: 'Academy data is temporarily unavailable.' });

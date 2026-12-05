@@ -8,20 +8,35 @@ function titleField(body) {
   return title;
 }
 
-function childId(value) {
+export function childId(value) {
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value)) {
     throw new AcademyError(404, 'Course item not found.');
   }
   return value;
 }
 
-async function requireDraft(client, actor, courseId) {
+async function requireEditableCourse(client, actor, courseId) {
   const course = await requireCourse(client, actor, courseId, {edit: true, lock: true});
-  if (course.status !== 'draft') throw new AcademyError(409, 'Return the course to draft before editing its outline.');
+  if (course.status === 'archived') throw new AcademyError(409, 'Reopen this course to edit its lessons.');
 }
 
-async function audit(client, actor, courseId, action) {
+export async function audit(client, actor, courseId, action) {
   await client.query('INSERT INTO academy.audit_events(actor_id, course_id, action) VALUES($1,$2,$3)', [actor.id, courseId, action]);
+}
+
+export async function requireLesson(db, courseId, lessonId) {
+  const { rows: [lesson] } = await db.query(
+    `SELECT l.id FROM academy.lessons l JOIN academy.modules m ON m.id = l.module_id
+     WHERE l.id = $1 AND m.course_id = $2`, [childId(lessonId), courseId]);
+  if (!lesson) throw new AcademyError(404, 'Lesson not found.');
+  return lesson;
+}
+
+function lessonInstructions(body) {
+  if (typeof body?.instructions !== 'string' || !body.instructions.trim() || body.instructions.length > 20000) {
+    throw new AcademyError(400, 'Enter lesson instructions of up to 20,000 characters.');
+  }
+  return body.instructions.trim();
 }
 
 export async function readOutline(db, actor, courseId) {
@@ -49,7 +64,7 @@ export async function readOutline(db, actor, courseId) {
 export async function addModule(db, actor, courseId, body) {
   const title = titleField(body);
   return transaction(db, async client => {
-    await requireDraft(client, actor, courseId);
+    await requireEditableCourse(client, actor, courseId);
     const {rows} = await client.query(
       `INSERT INTO academy.modules(course_id, title, position)
        SELECT $1, $2, coalesce(max(position), 0) + 1 FROM academy.modules WHERE course_id = $1
@@ -61,19 +76,31 @@ export async function addModule(db, actor, courseId, body) {
 
 export async function addLesson(db, actor, courseId, moduleId, body) {
   const title = titleField(body);
-  if (typeof body?.instructions !== 'string' || !body.instructions.trim() || body.instructions.length > 20000) {
-    throw new AcademyError(400, 'Enter lesson instructions of up to 20,000 characters.');
-  }
+  const instructions = lessonInstructions(body);
   return transaction(db, async client => {
-    await requireDraft(client, actor, courseId);
+    await requireEditableCourse(client, actor, courseId);
     const {rows} = await client.query(
       `INSERT INTO academy.lessons(module_id, title, instructions, position)
        SELECT m.id, $3, $4, coalesce(max(l.position), 0) + 1 FROM academy.modules m
        LEFT JOIN academy.lessons l ON l.module_id = m.id WHERE m.id = $1 AND m.course_id = $2
-       GROUP BY m.id RETURNING id`, [childId(moduleId), courseId, title, body.instructions.trim()]);
+       GROUP BY m.id RETURNING id`, [childId(moduleId), courseId, title, instructions]);
     if (!rows.length) throw new AcademyError(404, 'Module not found.');
     await audit(client, actor, courseId, 'lesson.created');
     return rows[0];
+  });
+}
+
+async function updateLesson(db, actor, courseId, lessonId, body) {
+  const title = titleField(body);
+  const instructions = lessonInstructions(body);
+  return transaction(db, async client => {
+    await requireEditableCourse(client, actor, courseId);
+    const lesson = await requireLesson(client, courseId, lessonId);
+    const { rows: [updated] } = await client.query(
+      'UPDATE academy.lessons SET title=$2,instructions=$3 WHERE id=$1 RETURNING id,title,instructions',
+      [lesson.id, title, instructions]);
+    await audit(client, actor, courseId, 'lesson.updated');
+    return updated;
   });
 }
 
@@ -81,10 +108,7 @@ export async function completeLesson(db, actor, courseId, lessonId) {
   if (actor.role !== 'student') throw new AcademyError(403, 'Student access required.');
   return transaction(db, async client => {
     await requireCourse(client, actor, courseId, {lock:true});
-    const {rows} = await client.query(
-      `SELECT l.id FROM academy.lessons l JOIN academy.modules m ON m.id = l.module_id
-       WHERE l.id = $1 AND m.course_id = $2`, [childId(lessonId), courseId]);
-    if (!rows.length) throw new AcademyError(404, 'Lesson not found.');
+    await requireLesson(client, courseId, lessonId);
     await client.query('INSERT INTO academy.lesson_progress(lesson_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [lessonId, actor.id]);
   });
 }
@@ -99,6 +123,9 @@ export function contentRouter({database, handle}) {
   }));
   router.post('/courses/:courseId/modules/:moduleId/lessons', handle(async (req,res) => {
     res.status(201).json(await addLesson(database(), req.academyActor, req.params.courseId, req.params.moduleId, req.body));
+  }));
+  router.put('/courses/:courseId/lessons/:lessonId', handle(async (req,res) => {
+    res.json(await updateLesson(database(), req.academyActor, req.params.courseId, req.params.lessonId, req.body));
   }));
   router.put('/courses/:courseId/lessons/:lessonId/completion', handle(async (req,res) => {
     await completeLesson(database(), req.academyActor, req.params.courseId, req.params.lessonId);

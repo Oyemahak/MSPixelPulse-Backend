@@ -25,7 +25,8 @@ test('draft authoring, enrolled learner progress and cross-course restrictions',
   await addCourseMember(db,admin,c.id,student.id,'student');
   await assert.rejects(readOutline(db,student,c.id), {status:404});
   await setCourseStatus(db,tutor,c.id,'published');
-  await assert.rejects(addModule(db,tutor,c.id,{title:'Published change'}), {status:409});
+  await addModule(db,tutor,c.id,{title:'Published change'});
+  assert.equal((await readOutline(db,student,c.id)).modules[1].title, 'Published change');
   await assert.rejects(readOutline(db,other,c.id), {status:404});
   await addCourseMember(db,admin,c.id,other.id,'student');
   await completeLesson(db,student,c.id,l.id);
@@ -34,4 +35,6 @@ test('draft authoring, enrolled learner progress and cross-course restrictions',
   assert.equal((await readOutline(db,other,c.id)).modules[0].lessons[0].completedAt,null);
   await sql.query("UPDATE academy.enrollments SET status='withdrawn' WHERE course_id=$1 AND user_id=$2",[c.id,student.id]);
   await assert.rejects(completeLesson(db,student,c.id,l.id), {status:404});
+  await setCourseStatus(db, tutor, c.id, 'archived');
+  await assert.rejects(addModule(db,tutor,c.id,{title:'Archived change'}), {status:409});
 });
