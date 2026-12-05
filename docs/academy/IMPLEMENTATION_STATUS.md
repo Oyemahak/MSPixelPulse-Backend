@@ -12,7 +12,8 @@ Updated December 5, 2026. The Academy administration route is
 - Staff can edit and reorder modules and lessons while a course stays published.
   Students can resume the course, mark lessons complete and see progress.
 - Staff can add PowerPoint, PDF, Word, photos, MP4 and supported audio files,
-  reorder them and replace managed files.
+  reorder them and replace managed files. File archives retain prior versions
+  for staff to restore.
   Uploads go to the private Academy folder in Google Drive. Each download
   checks the signed-in user's course access.
 - New assignments are quizzes with exactly 10 questions and 100 points.
@@ -90,7 +91,8 @@ time, change one session, or manage upcoming sessions as a series.
 
 Studio has recent drafts and a review/approve workflow for selected course,
 module, lesson and assignment changes. Text replacements retain a prior
-version for restoration until another edit changes the source. Claude can
+version for restoration until another edit changes the source. Selected
+lessons can also be reviewed and updated together. Claude can
 propose a ten-question quiz using the existing Studio budget and review step. Optional
 Calendar sync uses a separately authorized dedicated calendar.
 

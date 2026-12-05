@@ -10,6 +10,7 @@ const operations = new Map([
   ['module-description', { table: 'modules', column: 'description', scope: 'course_id=$2', label: 'Module description' }],
   ['lesson', { table: 'lessons', column: 'instructions', scope: 'module_id IN (SELECT id FROM academy.modules WHERE course_id=$2)', label: 'Lesson' }],
   ['assignment', { table: 'assignments', column: 'instructions', scope: 'course_id=$2', label: 'Assignment' }],
+  ['update-lessons', { bulk: true, label: 'Update several lessons' }],
   ['add-lessons', { table: 'modules', scope: 'course_id=$2', label: 'Add lessons' }],
   ['add-modules', { table: 'courses', scope: 'id=$2', label: 'Add modules' }],
 ]);
@@ -21,7 +22,16 @@ async function editCourse(db, actor, courseId, lock = false) {
   return course;
 }
 
-async function currentContent(client, spec, courseId, targetId) {
+async function currentContent(client, spec, courseId, targetId, lessonIds) {
+  if (spec.bulk) {
+    const { rows: lessons } = await client.query(`SELECT l.id,l.title,l.instructions AS text,l.instructions_html AS html
+      FROM academy.lessons l JOIN academy.modules m ON m.id=l.module_id
+      WHERE m.course_id=$1 AND l.id=ANY($2::uuid[]) ORDER BY array_position($2::uuid[],l.id) FOR UPDATE OF l`,
+    [courseId,lessonIds]);
+    if (lessons.length !== lessonIds.length) throw new AcademyError(404, 'Choose lessons from this course.');
+    const { rows: [course] } = await client.query('SELECT title FROM academy.courses WHERE id=$1',[courseId]);
+    return { title:course.title,lessons };
+  }
   const { table, column, scope } = spec;
   const { rows: [item] } = await client.query(
     `SELECT title${column ? `, ${column} AS text, ${column}_html AS html` : ''} FROM academy.${table}
@@ -36,9 +46,20 @@ function moduleDescription(module) {
   return [...module.objectives, ...module.activities].map((point) => '• ' + point).join('\n');
 }
 
-function proposedContent(operation, draft) {
+function proposedContent(operation, draft, lessonIds) {
   const [first] = draft.modules;
   if (operation === 'add-modules') return draft.modules.map(({ title }) => ({ title }));
+  if (operation === 'update-lessons') {
+    if (!Array.isArray(lessonIds) || lessonIds.length < 2 || lessonIds.length !== draft.modules.length ||
+        new Set(lessonIds).size !== lessonIds.length) {
+      throw new AcademyError(400, 'Match each draft module to a different lesson in the course.');
+    }
+    const lessons = draft.modules.map((item,index) => ({
+      id: studioUuid(lessonIds[index]), text: readableDraft(item).slice(0,20000).trim(), html: null,
+    }));
+    if (lessons.some(({ text }) => !text)) throw new AcademyError(400, 'Each selected lesson needs draft text.');
+    return { lessons };
+  }
   if (operation === 'add-lessons') {
     const lessons = draft.modules.map((item) => ({ title: item.title, text: readableDraft(item).slice(0, 20000) }));
     if (lessons.some(({ text }) => !text.trim())) throw new AcademyError(400, 'Generate lesson content before adding lessons.');
@@ -60,7 +81,7 @@ function proposalView(record) {
     id: record.id, courseId: record.course_id, operation: record.operation,
     label: operations.get(record.operation).label, previous: record.previous,
     proposed: record.proposed, state: record.state,
-    canRestore: Boolean(operations.get(record.operation).column && record.state === 'applied'),
+    canRestore: Boolean((operations.get(record.operation).column || operations.get(record.operation).bulk) && record.state === 'applied'),
   };
 }
 
@@ -68,13 +89,13 @@ async function makeProposal(db, actor, job, body) {
   const operation = body?.operation;
   const spec = operations.get(operation);
   if (!spec || !job.course_id) throw new AcademyError(400, 'Select a course and an available change.');
-  const target = studioUuid(body.targetId);
+  const target = spec.bulk ? job.course_id : studioUuid(body.targetId);
   const draft = validateStudioResult(body.draft ?? job.result);
-  const proposed = proposedContent(operation, draft);
+  const proposed = proposedContent(operation, draft, body.lessonIds);
   const fingerprint = createHash('sha256').update(JSON.stringify({ operation, target, proposed })).digest('hex');
   return transaction(db, async (client) => {
     await editCourse(client, actor, job.course_id, true);
-    const before = await currentContent(client, spec, job.course_id, target);
+    const before = await currentContent(client, spec, job.course_id, target, proposed.lessons?.map(({ id }) => id));
     const { rows: [record] } = await client.query(
       `INSERT INTO academy.ai_proposals(generation_id,course_id,actor_id,operation,target_id,fingerprint,previous,proposed)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8)
@@ -90,6 +111,12 @@ async function writeContent(client, record, spec, content) {
     const { table, column } = spec;
     await client.query(`UPDATE academy.${table} SET ${column}=$2,${column}_html=$3 WHERE id=$1`,
       [record.target_id, content.text, content.html]);
+    return;
+  }
+  if (spec.bulk) {
+    await client.query(`UPDATE academy.lessons lesson SET instructions=selection.text,instructions_html=selection.html
+      FROM jsonb_to_recordset($1::jsonb) AS selection(id uuid,text text,html text)
+      WHERE lesson.id=selection.id`,[JSON.stringify(content.lessons)]);
     return;
   }
   if (record.operation === 'add-modules') {
@@ -123,11 +150,18 @@ async function applyProposal(db, actor, id, restore) {
     const nextState = restore ? 'restored' : 'applied';
     if (record.state === nextState) return proposalView(record);
     const spec = operations.get(record.operation);
-    if (restore ? record.state !== 'applied' || !spec.column : record.state !== 'review') {
+    if (restore ? record.state !== 'applied' || !(spec.column || spec.bulk) : record.state !== 'review') {
       throw new AcademyError(409, 'This change cannot be applied in its current state.');
     }
-    const current = await currentContent(client, spec, record.course_id, record.target_id);
-    const expected = restore ? { title: record.previous.title, ...record.proposed } : record.previous;
+    const current = await currentContent(client, spec, record.course_id, record.target_id, record.proposed.lessons?.map(({ id }) => id));
+    let expected = record.previous;
+    if (restore && spec.bulk) {
+      expected = { ...record.previous,lessons:record.previous.lessons.map((lesson,index) => ({
+        ...lesson,...record.proposed.lessons[index],
+      })) };
+    } else if (restore) {
+      expected = { title:record.previous.title,...record.proposed };
+    }
     if (!isDeepStrictEqual(current, expected)) throw new AcademyError(409, 'The content changed. Refresh before applying this change.');
     await writeContent(client, record, spec, restore ? record.previous : record.proposed);
     const { rows: [updated] } = await client.query(

@@ -72,7 +72,7 @@ try {
           [lessonId, unit.tutorNotes, JSON.stringify(unit.assignment.criteria), unit.revisionScript]);
       }
       for (const file of unit.materials) {
-        const { rows: [existing] } = await client.query('SELECT drive_file_id FROM academy.materials WHERE lesson_id=$1 AND name=$2',
+        const { rows: [existing] } = await client.query('SELECT drive_file_id FROM academy.materials WHERE lesson_id=$1 AND name=$2 AND archived_at IS NULL',
           [lessonId, file.filename]);
         if (existing) {
           const metadata = await googleDrive.getMetadata(existing.drive_file_id);

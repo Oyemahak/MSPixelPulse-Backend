@@ -140,4 +140,26 @@ test('V1 tutoring workflows preserve access, payment history, and approved chang
   assert.equal((await request(tutor,'/studio/proposals/'+proposalId+'/restore','POST',{confirm:true})).status,200);
   assert.equal(await lessonText(),'Begin here');
   assert.equal((await (await request(tutor,'/studio/history')).json()).drafts[0].id,job.id);
+
+  const bulkProvider = { ready:() => true,generate:async () => ({
+    usage:{ input_tokens:12,output_tokens:20 },
+    content:[{ type:'text',text:JSON.stringify({ title:'Two edits',description:'',modules:[
+      { title:'Practice one',lesson:'Try the first practice.' },
+      { title:'Practice two',lesson:'Try the second practice.' },
+    ] }) }],
+  }) };
+  const bulk = await generateStudioDraft(db,tutor,studioInput({topic:'Review two draft lessons',moduleCount:2,materials:['lesson']}),
+    {courseId:course.id},bulkProvider);
+  const bulkPath = '/studio/drafts/'+bulk.id+'/proposal';
+  assert.equal((await request(tutor,bulkPath,'POST',{operation:'update-lessons',lessonIds:[first.id,first.id]})).status,400);
+  assert.equal((await request(tutor,bulkPath,'POST',{operation:'update-lessons',lessonIds:[first.id,randomUUID()]})).status,404);
+  const bulkReview = await request(tutor,bulkPath,'POST',{operation:'update-lessons',lessonIds:[first.id,second.id]});
+  assert.equal(bulkReview.status,201);
+  const reviewed = await bulkReview.json();
+  assert.deepEqual(reviewed.previous.lessons.map(({ id }) => id),[first.id,second.id]);
+  assert.equal(await lessonText(),'Begin here');
+  assert.equal((await request(tutor,'/studio/proposals/'+reviewed.id+'/apply','POST',{confirm:true})).status,200);
+  assert.equal(await lessonText(),'Try the first practice.');
+  assert.equal((await request(tutor,'/studio/proposals/'+reviewed.id+'/restore','POST',{confirm:true})).status,200);
+  assert.equal(await lessonText(),'Begin here');
 });

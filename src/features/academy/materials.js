@@ -88,7 +88,7 @@ export async function confirmAcademyUpload(drive, body, scope, owner) {
 
 async function findMaterial(db, lessonId, id) {
   const { rows: [material] } = await db.query(
-    'SELECT * FROM academy.materials WHERE id=$1 AND lesson_id=$2', [childId(id), lessonId]);
+    'SELECT * FROM academy.materials WHERE id=$1 AND lesson_id=$2 AND archived_at IS NULL', [childId(id), lessonId]);
   if (!material) throw new AcademyError(404, 'Material not found.');
   return material;
 }
@@ -108,20 +108,22 @@ async function finishUpload(db, drive, actor, courseId, lessonId, body) {
   return transaction(db, async (client) => {
     await authorizeUpload(client, actor, courseId, lessonId, true);
     const { rows: [existing] } = await client.query(
-      `SELECT ${materialFields},drive_file_id FROM academy.materials WHERE id=$1 AND lesson_id=$2`, [upload.id, lessonId]);
+      `SELECT ${materialFields},drive_file_id,archived_at FROM academy.materials WHERE id=$1 AND lesson_id=$2`, [upload.id, lessonId]);
     if (existing) {
       if (existing.drive_file_id !== driveId) throw new AcademyError(409, 'This upload was already used.');
+      if (existing.archived_at) throw new AcademyError(409, 'This upload is in the material archive.');
       delete existing.drive_file_id;
+      delete existing.archived_at;
       return existing;
     }
     const replacing = upload.replaceId ? await findMaterial(client, lessonId, upload.replaceId) : null;
+    if (replacing) await client.query('UPDATE academy.materials SET archived_at=now() WHERE id=$1', [replacing.id]);
     const { rows: [saved] } = await client.query(
       `INSERT INTO academy.materials(id, lesson_id, drive_file_id, name, mime_type, size_bytes,
-          uploaded_by, position, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,coalesce($9,now())) RETURNING ${materialFields}`,
+          uploaded_by, position, created_at, version_group_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,coalesce($9,now()),$10) RETURNING ${materialFields}`,
       [upload.id, lessonId, driveId, upload.name, upload.mimeType, upload.size, actor.id,
-        replacing?.position ?? null, replacing?.created_at ?? null]);
-    if (replacing) await client.query('DELETE FROM academy.materials WHERE id=$1 AND lesson_id=$2', [replacing.id, lessonId]);
+        replacing?.position ?? null, replacing?.created_at ?? null, replacing?.version_group_id ?? replacing?.id ?? null]);
     await audit(client, actor, courseId, replacing ? 'material.replaced' : 'material.added');
     return saved;
   });
@@ -146,7 +148,7 @@ export function registerMaterials(router, database, handle, drive = academyDrive
       await requireLesson(client, courseId, lessonId);
       await requireLessonProgression(client, req.academyActor, course, lessonId);
       const { rows } = await client.query(
-        `SELECT ${lessonMaterialFields} FROM academy.materials WHERE lesson_id=$1 ORDER BY position NULLS LAST,created_at,id`, [lessonId]);
+        `SELECT ${lessonMaterialFields} FROM academy.materials WHERE lesson_id=$1 AND archived_at IS NULL ORDER BY position NULLS LAST,created_at,id`, [lessonId]);
       const student = req.academyActor.role === 'student';
       const presentation = student && rows.find(isPresentation);
       return rows.filter((file) => !student || file.url ||
@@ -155,6 +157,35 @@ export function registerMaterials(router, database, handle, drive = academyDrive
           isPresentation(file) ? { ...file, presentation: true } : file);
     });
     res.json({ materials });
+  }));
+  router.get(path + '/archive', handle(async (req,res) => {
+    const { courseId,lessonId } = req.params;
+    const db = database();
+    await requireCourse(db,req.academyActor,courseId,{ edit:true });
+    await requireLesson(db,courseId,lessonId);
+    const { rows } = await db.query(`SELECT ${materialFields},archived_at AS "archivedAt"
+      FROM academy.materials WHERE lesson_id=$1 AND archived_at IS NOT NULL
+      ORDER BY archived_at DESC,id LIMIT 100`,[lessonId]);
+    res.json({ materials:rows });
+  }));
+  router.post(path + '/:materialId/restore', handle(async (req,res) => {
+    const { courseId,lessonId,materialId } = req.params;
+    const actor = req.academyActor;
+    await transaction(database(),async (client) => {
+      await authorizeUpload(client,actor,courseId,lessonId,true);
+      const { rows:[original] } = await client.query(`SELECT id,position,archived_at,
+        coalesce(version_group_id,id) AS group_id FROM academy.materials WHERE id=$1 AND lesson_id=$2`,
+        [childId(materialId),lessonId]);
+      if (!original) throw new AcademyError(404,'Material not found.');
+      if (!original.archived_at) return;
+      const { rows:[current] } = await client.query(`UPDATE academy.materials SET archived_at=now()
+        WHERE lesson_id=$1 AND coalesce(version_group_id,id)=$2 AND archived_at IS NULL
+        RETURNING position`,[lessonId,original.group_id]);
+      await client.query('UPDATE academy.materials SET archived_at=NULL,position=$2 WHERE id=$1',
+        [original.id,current ? current.position : original.position]);
+      await audit(client,actor,courseId,'material.restored');
+    });
+    res.status(204).end();
   }));
   router.post(path + '/upload', handle(async (req, res) => {
     const { courseId, lessonId } = req.params;
@@ -188,7 +219,7 @@ export function registerMaterials(router, database, handle, drive = academyDrive
     ids.forEach(childId);
     await transaction(database(), async client => {
       await authorizeUpload(client, actor, courseId, lessonId, true);
-      const { rows } = await client.query('SELECT id FROM academy.materials WHERE lesson_id=$1', [lessonId]);
+      const { rows } = await client.query('SELECT id FROM academy.materials WHERE lesson_id=$1 AND archived_at IS NULL', [lessonId]);
       const expected = new Set(rows.map((row) => row.id));
       if (expected.size !== ids.length || ids.some((id) => !expected.has(id))) {
         throw new AcademyError(409, 'The material list changed. Refresh and reorder again.');
@@ -219,8 +250,8 @@ export function registerMaterials(router, database, handle, drive = academyDrive
     await transaction(database(), async client => {
       await authorizeUpload(client, actor, courseId, lessonId, true);
       await findMaterial(client, lessonId, materialId);
-      await client.query('DELETE FROM academy.materials WHERE id=$1 AND lesson_id=$2', [materialId, lessonId]);
-      await audit(client, actor, courseId, 'material.removed');
+      await client.query('UPDATE academy.materials SET archived_at=now() WHERE id=$1 AND lesson_id=$2', [materialId, lessonId]);
+      await audit(client, actor, courseId, 'material.archived');
     });
     res.status(204).end();
   }));
@@ -232,7 +263,7 @@ export function registerMaterials(router, database, handle, drive = academyDrive
       await requireLesson(client, courseId, lessonId);
       await requireLessonProgression(client, req.academyActor, course, lessonId);
       const { rows: [file] } = await client.query(
-        'SELECT drive_file_id,name,mime_type FROM academy.materials WHERE id=$1 AND lesson_id=$2',
+        'SELECT drive_file_id,name,mime_type FROM academy.materials WHERE id=$1 AND lesson_id=$2 AND archived_at IS NULL',
         [childId(materialId), lessonId]);
       if (!file?.drive_file_id) throw new AcademyError(404, 'File not found.');
       if (req.academyActor.role === 'student' && !previewType.test(file.mime_type)) {

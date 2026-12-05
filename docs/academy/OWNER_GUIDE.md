@@ -31,6 +31,10 @@ the rendered file. Students see the single **Presentation** viewer with
 slide controls, swipe and expanded viewing. The editable file remains
 staff-only. Certificate PDF downloads remain available.
 
+Choose **Manage** on a file to replace or archive it. Open **File archive**
+to restore a prior version. When a replacement is active, restoring an older
+version moves the current one to the archive.
+
 ## Manage quizzes
 
 Open **Quizzes**, choose a lesson, and add or edit a quiz. Every quiz needs
@@ -59,6 +63,9 @@ For an existing course, choose a lesson for context. Review and edit the draft.
   additions. **Apply reviewed change** writes the selection. For text
   replacements, **Restore previous text** is available after applying while
   the current editor still contains that change.
+- **Update several lessons** matches each generated module to an existing
+  lesson in the course. Expand the lesson names to compare each change,
+  then apply or restore the group as a single operation.
 - Draft actions inside lesson and homework editors let you review text
   before inserting it. Save the editor to publish your edits to a live course.
 
@@ -118,7 +125,8 @@ Keep content backups and credentials outside Git. Use a feature branch and
 test with disposable accounts. Apply checksummed schema migrations in
 staging before production. Deploy backend first, then frontend, and verify
 the branded URLs. If rollback is required, switch the frontend deployment
-first and leave additive schema migrations in place. The private curriculum
+first and leave additive schema migrations in place. Keep a backend version
+that filters archived materials whenever the file archive contains data. The private curriculum
 release tools save the previous assignment copy, lesson instructions, and
 Drive file identifiers in restricted local backup files. Original teaching
 files stay in Drive. Check for subsequent edits before restoring a backup.
