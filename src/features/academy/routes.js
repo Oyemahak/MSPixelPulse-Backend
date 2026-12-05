@@ -1,3 +1,4 @@
+import { createPasswordLink } from './onboarding.js';
 import { Router } from 'express';
 import { requirePortalAuth } from '../../middleware/auth.js';
 import { accountAccessState } from '../../lib/accountPolicy.js';
@@ -6,8 +7,9 @@ import { AcademyError, academyDatabase } from './database.js';
 import { registerAssignments } from './assignments.js';
 import { contentRouter } from './content.js';
 import { registerMaterials } from './materials.js';
+import { registerOperations } from './operations.js';
 import { registerGeneration } from './generation.js';
-import { addCourseMember, createCourse, listCourses, removeCourseMember, setCourseStatus, updateCourse } from './courses.js';
+import { addCourseMember, createCourse, duplicateCourse, listCourses, removeCourseMember, setCourseStatus, updateCourse } from './courses.js';
 
 const handle = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -31,11 +33,18 @@ export function academyRouter({ authenticate = requirePortalAuth, users = usersR
     next();
   });
 
+  router.post('/accounts/:userId/setup-link', handle(async (req, res) => {
+    res.json(await createPasswordLink(database(), users, req.academyActor, req.params.userId));
+  }));
+
   router.get('/courses', handle(async (req, res) => {
     res.json({ courses: await listCourses(database(), req.academyActor) });
   }));
   router.post('/courses', handle(async (req, res) => {
     res.status(201).json({ course: await createCourse(database(), req.academyActor, req.body) });
+  }));
+  router.post('/courses/:courseId/duplicate', handle(async (req, res) => {
+    res.status(201).json({ course: await duplicateCourse(database(), req.academyActor, req.params.courseId) });
   }));
   router.put('/courses/:courseId', handle(async (req, res) => {
     res.json({ course: await updateCourse(database(), req.academyActor, req.params.courseId, req.body) });
@@ -65,9 +74,10 @@ export function academyRouter({ authenticate = requirePortalAuth, users = usersR
   }
 
   router.use(contentRouter({ database, handle }));
-  registerAssignments(router, database, handle);
+  registerAssignments(router, database, handle, drive);
   registerMaterials(router, database, handle, drive);
   registerGeneration(router, database, handle, generator);
+  registerOperations(router, database, handle, users);
 
   router.use((error, _req, res, next) => {
     if (res.headersSent) return next(error);

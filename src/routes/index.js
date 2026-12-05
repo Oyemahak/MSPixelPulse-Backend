@@ -1,8 +1,10 @@
+import { publicOnboardingRouter } from '../features/academy/onboarding.js';
 // backend/src/routes/index.js
 import { Router } from "express";
 
 // Existing feature mounts
 import authFeatureRoutes from "../features/auth/routes/index.js";
+import { publicCertificateRouter } from '../features/academy/operations.js';
 import academyRoutes from "../features/academy/routes.js";
 import adminFeatureRoutes from "../features/admin/routes/index.js";
 import projectFeatureRoutes from "../features/projects/routes/index.js";
@@ -39,7 +41,7 @@ router.post("/aurel-contact", aurelContactHandler());
 
 // Auth
 router.use("/auth", authFeatureRoutes);
-router.use("/academy", academyRoutes);
+router.use("/academy", publicCertificateRouter(), publicOnboardingRouter(), academyRoutes);
 
 // Admin feature
 router.use("/admin", adminFeatureRoutes);

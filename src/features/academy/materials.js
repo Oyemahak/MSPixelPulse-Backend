@@ -5,16 +5,21 @@ import { signDriveUploadCompletion, verifyDriveUploadCompletion } from '../../st
 import { audit, childId, requireLesson } from './content.js';
 import { requireCourse } from './courses.js';
 import { AcademyError, transaction } from './database.js';
+import { httpsAcademyUrl } from './richText.js';
 
 const scope = 'academy-material';
 const fileTypes = new Map([
   ['pdf', 'application/pdf'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'],
   ['png', 'image/png'], ['webp', 'image/webp'], ['mp4', 'video/mp4'],
-  ['mp3', 'audio/mpeg'], ['m4a', 'audio/mp4'],
+  ['gif', 'image/gif'], ['heic', 'image/heic'], ['heif', 'image/heif'],
+  ['mp3', 'audio/mpeg'], ['m4a', 'audio/mp4'], ['wav', 'audio/wav'],
+  ['pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+  ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
 ]);
 const materialFields = 'id, name, mime_type AS "mimeType", size_bytes AS "size"';
+const lessonMaterialFields = materialFields + ', url, created_at, position';
 
-const driveStorage = {
+export const academyDriveStorage = {
   async folder() {
     const configured = process.env.ACADEMY_DRIVE_FOLDER_ID?.trim();
     if (configured) return configured;
@@ -41,7 +46,7 @@ function uploadFields(body) {
   const mimeType = fileTypes.get(extension);
   const size = body?.size;
   if (!name.includes('.') || !mimeType || name.length > 180) {
-    throw new AcademyError(415, 'Choose a PDF, JPG, PNG, WebP, MP4, MP3 or M4A file.');
+    throw new AcademyError(415, 'Choose a PDF, PowerPoint, Word document, supported image, audio or MP4 file.');
   }
   if (!Number.isInteger(size) || size < 1 || size > 50 * 1024 * 1024) {
     throw new AcademyError(413, 'Choose a file up to 50 MB.');
@@ -49,52 +54,85 @@ function uploadFields(body) {
   return { name, size, mimeType };
 }
 
-async function startUpload(db, drive, actor, courseId, lessonId, body, origin) {
-  await authorizeUpload(db, actor, courseId, lessonId);
+export async function initiateAcademyUpload(drive, body, origin, scope, owner) {
   const file = uploadFields(body);
   const id = randomUUID();
   const parentId = await drive.folder();
   const { uploadUrl } = await drive.start({
     ...file, parentId, origin, appProperties: { academyMaterialId: id },
   });
-  const token = signDriveUploadCompletion({ ...file, id, parentId, courseId, lessonId, actorId: actor.id }, 60 * 60, scope);
+  const token = signDriveUploadCompletion({ ...file, id, parentId, ...owner }, 60 * 60, scope);
   return { url: uploadUrl, token, mimeType: file.mimeType };
 }
 
-async function finishUpload(db, drive, actor, courseId, lessonId, body) {
+export async function confirmAcademyUpload(drive, body, scope, owner) {
   const upload = verifyDriveUploadCompletion(body?.token, scope);
-  if (!upload || upload.actorId !== actor.id || upload.courseId !== courseId || upload.lessonId !== lessonId) {
-    throw new AcademyError(403, 'This upload has expired or belongs to another lesson.');
+  if (!upload || Object.entries(owner).some(([key, value]) => value !== upload[key])) {
+    throw new AcademyError(403, 'This upload has expired or belongs to another item.');
   }
   const driveId = body?.driveId;
   if (typeof driveId !== 'string' || !/^[\w-]{1,160}$/.test(driveId)) {
     throw new AcademyError(400, 'The file upload did not finish.');
   }
-  await authorizeUpload(db, actor, courseId, lessonId);
   const file = await drive.metadata(driveId);
   if (file.trashed || file.appProperties?.academyMaterialId !== upload.id ||
     file.appProperties?.mspixelpulseManaged !== 'true' || !file.parents?.includes(upload.parentId) ||
     file.mimeType !== upload.mimeType || Number(file.size) !== upload.size) {
     throw new AcademyError(400, 'The uploaded file did not match the selected file.');
   }
+  return { upload, driveId };
+}
+
+async function findMaterial(db, lessonId, id) {
+  const { rows: [material] } = await db.query(
+    'SELECT * FROM academy.materials WHERE id=$1 AND lesson_id=$2', [childId(id), lessonId]);
+  if (!material) throw new AcademyError(404, 'Material not found.');
+  return material;
+}
+
+async function startUpload(db, drive, actor, courseId, lessonId, body, origin) {
+  await authorizeUpload(db, actor, courseId, lessonId);
+  const replaceId = body?.replaceId ?? null;
+  if (replaceId && !(await findMaterial(db, lessonId, replaceId)).drive_file_id) {
+    throw new AcademyError(400, 'A file can only replace another file.');
+  }
+  return initiateAcademyUpload(drive, body, origin, scope, { courseId, lessonId, actorId: actor.id, replaceId });
+}
+
+async function finishUpload(db, drive, actor, courseId, lessonId, body) {
+  await authorizeUpload(db, actor, courseId, lessonId);
+  const { upload, driveId } = await confirmAcademyUpload(drive, body, scope, { courseId, lessonId, actorId: actor.id });
   return transaction(db, async (client) => {
     await authorizeUpload(client, actor, courseId, lessonId, true);
-    const { rows: [saved] } = await client.query(
-      `INSERT INTO academy.materials(id,lesson_id,drive_file_id,name,mime_type,size_bytes,uploaded_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING RETURNING ${materialFields}`,
-      [upload.id, lessonId, driveId, upload.name, upload.mimeType, upload.size, actor.id]);
-    if (saved) {
-      await audit(client, actor, courseId, 'material.added');
-      return saved;
-    }
     const { rows: [existing] } = await client.query(
-      `SELECT ${materialFields} FROM academy.materials WHERE id=$1 AND drive_file_id=$2`, [upload.id, driveId]);
-    if (!existing) throw new AcademyError(409, 'This upload was already used.');
-    return existing;
+      `SELECT ${materialFields},drive_file_id FROM academy.materials WHERE id=$1 AND lesson_id=$2`, [upload.id, lessonId]);
+    if (existing) {
+      if (existing.drive_file_id !== driveId) throw new AcademyError(409, 'This upload was already used.');
+      delete existing.drive_file_id;
+      return existing;
+    }
+    const replacing = upload.replaceId ? await findMaterial(client, lessonId, upload.replaceId) : null;
+    const { rows: [saved] } = await client.query(
+      `INSERT INTO academy.materials(id, lesson_id, drive_file_id, name, mime_type, size_bytes,
+          uploaded_by, position, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,coalesce($9,now())) RETURNING ${materialFields}`,
+      [upload.id, lessonId, driveId, upload.name, upload.mimeType, upload.size, actor.id,
+        replacing?.position ?? null, replacing?.created_at ?? null]);
+    if (replacing) await client.query('DELETE FROM academy.materials WHERE id=$1 AND lesson_id=$2', [replacing.id, lessonId]);
+    await audit(client, actor, courseId, replacing ? 'material.replaced' : 'material.added');
+    return saved;
   });
 }
 
-export function registerMaterials(router, database, handle, drive = driveStorage) {
+function linkFields(body) {
+  const name = String(body?.name ?? '').trim();
+  const url = httpsAcademyUrl(body?.url);
+  if (!name || name.length > 180) throw new AcademyError(400, 'Enter a material name up to 180 characters.');
+  if (!url) throw new AcademyError(400, 'Enter a complete HTTPS learning link.');
+  return { name, url };
+}
+
+export function registerMaterials(router, database, handle, drive = academyDriveStorage) {
   const path = '/courses/:courseId/lessons/:lessonId/materials';
   router.get(path, handle(async (req, res) => {
     const { courseId, lessonId } = req.params;
@@ -104,8 +142,8 @@ export function registerMaterials(router, database, handle, drive = driveStorage
       await requireCourse(client, req.academyActor, courseId);
       await requireLesson(client, courseId, lessonId);
       const { rows } = await client.query(
-        `SELECT ${materialFields} FROM academy.materials WHERE lesson_id=$1 ORDER BY created_at,id`, [lessonId]);
-      return rows;
+        `SELECT ${lessonMaterialFields} FROM academy.materials WHERE lesson_id=$1 ORDER BY position NULLS LAST,created_at,id`, [lessonId]);
+      return rows.map(({ url, position, created_at, ...file }) => url ? { ...file, url } : file);
     });
     res.json({ materials });
   }));
@@ -117,6 +155,66 @@ export function registerMaterials(router, database, handle, drive = driveStorage
     const { courseId, lessonId } = req.params;
     res.status(201).json(await finishUpload(database(), drive, req.academyActor, courseId, lessonId, req.body));
   }));
+  router.post(path + '/links', handle(async (req, res) => {
+    const { courseId, lessonId } = req.params;
+    const actor = req.academyActor;
+    const { name, url } = linkFields(req.body);
+    const added = await transaction(database(), async client => {
+      await authorizeUpload(client, actor, courseId, lessonId, true);
+      const { rows: [link] } = await client.query(
+        'INSERT INTO academy.materials(id,lesson_id,name,url,uploaded_by) VALUES($1,$2,$3,$4,$5) RETURNING id,name,url',
+        [randomUUID(), lessonId, name, url, actor.id]);
+      await audit(client, actor, courseId, 'material.link_added');
+      return link;
+    });
+    res.status(201).json(added);
+  }));
+  router.put(path + '/order', handle(async (req, res) => {
+    const { courseId, lessonId } = req.params;
+    const actor = req.academyActor;
+    const ids = req.body?.ids;
+    if (!Array.isArray(ids) || ids.length > 300 || new Set(ids).size !== ids.length) {
+      throw new AcademyError(400, 'Choose a valid material order.');
+    }
+    ids.forEach(childId);
+    await transaction(database(), async client => {
+      await authorizeUpload(client, actor, courseId, lessonId, true);
+      const { rows } = await client.query('SELECT id FROM academy.materials WHERE lesson_id=$1', [lessonId]);
+      const expected = new Set(rows.map((row) => row.id));
+      if (expected.size !== ids.length || ids.some((id) => !expected.has(id))) {
+        throw new AcademyError(409, 'The material list changed. Refresh and reorder again.');
+      }
+      await client.query(`UPDATE academy.materials item SET position=ordered.position
+        FROM unnest($2::uuid[]) WITH ORDINALITY AS ordered(id,position)
+        WHERE item.lesson_id=$1 AND item.id=ordered.id`, [lessonId, ids]);
+      await audit(client, actor, courseId, 'materials.reordered');
+    });
+    res.status(204).end();
+  }));
+  router.patch(path + '/:materialId', handle(async (req, res) => {
+    const { courseId, lessonId, materialId } = req.params;
+    const actor = req.academyActor;
+    const name = String(req.body?.name ?? '').replace(/[\u0000-\u001f\u007f/\\]/g, '').trim();
+    if (!name || name.length > 180) throw new AcademyError(400, 'Enter a material name up to 180 characters.');
+    await transaction(database(), async client => {
+      await authorizeUpload(client, actor, courseId, lessonId, true);
+      await findMaterial(client, lessonId, materialId);
+      await client.query('UPDATE academy.materials SET name=$1 WHERE id=$2 AND lesson_id=$3', [name, materialId, lessonId]);
+      await audit(client, actor, courseId, 'material.renamed');
+    });
+    res.status(204).end();
+  }));
+  router.delete(path + '/:materialId', handle(async (req, res) => {
+    const { courseId, lessonId, materialId } = req.params;
+    const actor = req.academyActor;
+    await transaction(database(), async client => {
+      await authorizeUpload(client, actor, courseId, lessonId, true);
+      await findMaterial(client, lessonId, materialId);
+      await client.query('DELETE FROM academy.materials WHERE id=$1 AND lesson_id=$2', [materialId, lessonId]);
+      await audit(client, actor, courseId, 'material.removed');
+    });
+    res.status(204).end();
+  }));
   router.get(path + '/:materialId/download', handle(async (req, res) => {
     const { courseId, lessonId, materialId } = req.params;
     const file = await transaction(database(), async (client) => {
@@ -126,7 +224,7 @@ export function registerMaterials(router, database, handle, drive = driveStorage
       const { rows: [file] } = await client.query(
         'SELECT drive_file_id,name FROM academy.materials WHERE id=$1 AND lesson_id=$2',
         [childId(materialId), lessonId]);
-      if (!file) throw new AcademyError(404, 'File not found.');
+      if (!file?.drive_file_id) throw new AcademyError(404, 'File not found.');
       return file;
     });
     res.attachment(file.name).type('application/octet-stream');
