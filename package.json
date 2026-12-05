@@ -28,7 +28,9 @@
     "billing:create-nexus-production": "DATA_PROVIDER=google STORAGE_PROVIDER=google-drive node --env-file=.env src/scripts/createNexusProductionBilling.js --confirm-production",
     "verify:receipt-pdfs": "node src/scripts/generateReceiptQaSamples.js",
     "verify:billing-pdfs": "node src/scripts/generateBillingQaSamples.js",
-    "migrate:google-tabs": "DATA_PROVIDER=google node --env-file=.env src/scripts/ensureProductionGoogleTabs.js --confirm-production"
+    "migrate:google-tabs": "DATA_PROVIDER=google node --env-file=.env src/scripts/ensureProductionGoogleTabs.js --confirm-production",
+    "academy:migrate": "node scripts/academy/migrate.mjs",
+    "academy:import": "node scripts/academy/import-outline.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -44,9 +46,11 @@
     "morgan": "^1.10.0",
     "multer": "^1.4.5-lts.2",
     "pdf-lib": "^1.17.1",
+    "pg": "^8.23.1",
     "socket.io": "^4.8.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.0",
     "nodemon": "^3.1.4"
   }
 }
