@@ -20,6 +20,7 @@ const fileTypes = new Map([
 const materialFields = 'id, name, mime_type AS "mimeType", size_bytes AS "size"';
 const lessonMaterialFields = materialFields + ', url, created_at, position';
 const previewType = /^(application\/pdf|image\/(jpeg|png|webp|gif)|video\/mp4|audio\/(mpeg|mp4|wav))$/;
+const isPresentation = (file) => file.mimeType === 'application/pdf' && /-slides\.pdf$/i.test(file.name);
 
 export const academyDriveStorage = {
   async folder() {
@@ -146,8 +147,12 @@ export function registerMaterials(router, database, handle, drive = academyDrive
       await requireLessonProgression(client, req.academyActor, course, lessonId);
       const { rows } = await client.query(
         `SELECT ${lessonMaterialFields} FROM academy.materials WHERE lesson_id=$1 ORDER BY position NULLS LAST,created_at,id`, [lessonId]);
-      return rows.filter(({ url, mimeType }) => req.academyActor.role !== 'student' || url || previewType.test(mimeType))
-        .map(({ url, position, created_at, ...file }) => url ? { ...file, url } : file);
+      const student = req.academyActor.role === 'student';
+      const presentation = student && rows.find(isPresentation);
+      return rows.filter((file) => !student || file.url ||
+        (presentation ? file.id === presentation.id : previewType.test(file.mimeType)))
+        .map(({ url, position, created_at, ...file }) => url ? { ...file, url } :
+          isPresentation(file) ? { ...file, presentation: true } : file);
     });
     res.json({ materials });
   }));

@@ -15,9 +15,10 @@ Updated December 5, 2026. The Academy administration route is
   reorder them and replace managed files.
   Uploads go to the private Academy folder in Google Drive. Each download
   checks the signed-in user's course access.
-- Students can save formatted homework and file attachments, submit work and
-  revise when requested. Tutors and admins can review, grade, give feedback,
-  and confirm practical work they observed.
+- New assignments are quizzes with exactly 10 questions and 100 points.
+  Grading runs on the server. Students receive feedback after submission
+  and can retry. Staff can edit future versions and review attempts.
+  Previous written submissions remain available in history.
 - The operations screens cover enrollment, tutoring schedules, verified
   attendance, delivered hours, payment records, tutor questions, sample
   certificates and completion certificates. Payments record a transaction
@@ -27,9 +28,10 @@ Updated December 5, 2026. The Academy administration route is
   budget caps and a per-staff quota of eight requests an hour. It produces
   editable PowerPoint and PDF files. A staff member reviews generated material
   before saving it to the course. The lesson editor can request a single draft.
-- Digital Life Mastery has ten lessons, ten practical assignments, and one
-  editable PowerPoint and PDF per module. Teaching notes and revision scripts
-  use staff-only access. Enrollment is required to access the private lessons.
+- Digital Life Mastery has ten visual lessons, ten quizzes of ten questions,
+  and ten editable PowerPoints with private slide-rendered previews. Teaching
+  notes and original presentation files use staff-only access. Enrollment is
+  required to access private lessons and slide previews.
 - Admins create active student and tutor profiles and issue 24-hour one-use
   password setup links. Portal accounts are stored independently of mailboxes.
 
@@ -70,9 +72,14 @@ See [ROADMAP.md](ROADMAP.md) for remaining work.
 
 ## Student and tutoring refinements
 
+The adjustable course outline remembers its width on the current browser.
+The compact editor groups advanced formatting and supports safe theme colours.
+Validated lesson blocks include guided steps, checklists, examples, tips,
+comparisons and annotated images.
+
 The student sidebar provides courses, learning, classes, homework, progress,
 payments, certificates and questions. Lesson materials open as authenticated
-PDF previews and editable source files stay staff-only. Configurable course
+slide previews and editable source files stay staff-only. Configurable course
 progression is enforced by the API, including on assignments and material
 endpoints. Staff can grant an audited progression exception.
 
@@ -83,7 +90,8 @@ time, change one session, or manage upcoming sessions as a series.
 
 Studio has recent drafts and a review/approve workflow for selected course,
 module, lesson and assignment changes. Text replacements retain a prior
-version for restoration until another edit changes the source. Optional
+version for restoration until another edit changes the source. Claude can
+propose a ten-question quiz using the existing Studio budget and review step. Optional
 Calendar sync uses a separately authorized dedicated calendar.
 
 See the [owner guide](OWNER_GUIDE.md) for the live screens and setup steps.

@@ -4,7 +4,7 @@ export const progressionModes = ['free', 'lesson', 'assignment', 'module'];
 
 const lockMessage = {
   lesson: 'Mark the current lesson complete to open the next one.',
-  assignment: 'Submit your homework to open the next lesson.',
+  assignment: 'Finish your homework to open the next lesson.',
   module: 'Finish the previous module to open this lesson.',
 };
 
@@ -52,9 +52,13 @@ export async function studentProgression(client, course, studentId) {
       LEFT JOIN academy.lesson_progress p ON p.lesson_id=l.id AND p.user_id=$2
       LEFT JOIN academy.lesson_progression_overrides o ON o.course_id=m.course_id AND o.lesson_id=l.id AND o.student_id=$2
       LEFT JOIN LATERAL (
-        SELECT jsonb_agg(jsonb_build_object('id',a.id,'title',a.title,'status',latest.status,'summary',left(a.instructions,160))
+        SELECT jsonb_agg(jsonb_build_object('id',a.id,'title',a.title,'status',latest.status,
+          'hasQuiz',quiz.present,'summary',CASE WHEN quiz.present THEN '10 questions · 100 points' ELSE left(a.instructions,160) END)
           ORDER BY a.created_at,a.id) AS items
         FROM academy.assignments a
+        CROSS JOIN LATERAL (
+          SELECT EXISTS (SELECT 1 FROM academy.assignment_quiz_versions q WHERE q.assignment_id=a.id) AS present
+        ) quiz
         LEFT JOIN LATERAL (
           SELECT x.status FROM academy.assignment_attempts x
           WHERE x.assignment_id=a.id AND x.student_id=$2 ORDER BY x.attempt DESC LIMIT 1

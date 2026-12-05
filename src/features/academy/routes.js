@@ -7,6 +7,7 @@ import { AcademyError, academyDatabase } from './database.js';
 import { registerAssignments } from './assignments.js';
 import { contentRouter } from './content.js';
 import { registerMaterials } from './materials.js';
+import { registerLessonBlocks } from './lessonBlocks.js';
 import { registerOperations } from './operations.js';
 import { registerGeneration } from './generation.js';
 import { addCourseMember, createCourse, duplicateCourse, listCourses, removeCourseMember, setCourseStatus, updateCourse } from './courses.js';
@@ -76,6 +77,7 @@ export function academyRouter({ authenticate = requirePortalAuth, users = usersR
   router.use(contentRouter({ database, handle, users }));
   registerAssignments(router, database, handle, drive);
   registerMaterials(router, database, handle, drive);
+  registerLessonBlocks(router, database, handle);
   registerGeneration(router, database, handle, generator);
   registerOperations(router, database, handle, users);
 

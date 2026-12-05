@@ -15,46 +15,77 @@ async function presentation(course, module, slides) {
   pptx.subject = course;
   pptx.lang = 'en-CA';
   const mark = 'image/png;base64,' + logo.toString('base64');
+  const { rect, roundRect, ellipse, chevron } = pptx.ShapeType;
+  const surface = 'FFFFFF';
+  const edge = 'DDD5EC';
+  const green = 'E4F2EB';
+  const fontFace = 'Arial';
+  const shape = (slide, type, x, y, w, h, color, stroke) => {
+    slide.addShape(type, {
+      x, y, w, h, rectRadius: .15, fill: { color },
+      line: stroke ? { color: stroke, width: 1.25 } : { transparency: 100 },
+    });
+  };
+  const words = (slide, text, x, y, w, h, options) => {
+    slide.addText(text, { x, y, w, h, color: brand.ink, fontFace, fontSize: 20,
+      valign: 'mid', margin: 0, fit: 'shrink', ...options });
+  };
+
   const cover = pptx.addSlide();
   cover.background = { color: brand.midnight };
-  cover.addImage({ data: mark, x: .78, y: .55, w: .57, h: .57 });
-  cover.addText('MSPixelPulse Academy', { x: 1.5, y: .65, w: 9, h: .35, color: 'E6DFFF', fontSize: 16, margin: 0 });
-  cover.addShape(pptx.ShapeType.line, { x: .8, y: 1.6, w: 1, h: 0, line: { color: 'A994F7', width: 3 } });
-  cover.addText(module, { x: .8, y: 2.0, w: 11.4, h: 2.4, color: 'FFFFFF', fontFace: 'Arial', fontSize: 44, fit: 'shrink', margin: 0, bold: true });
-  cover.addShape(pptx.ShapeType.ellipse, { x: 10.05, y: 4.16, w: 1.65, h: 1.65,
-    line: { color: 'A994F7', width: 1.3, transparency: 28 }, fill: { color: brand.midnight, transparency: 100 } });
-  cover.addShape(pptx.ShapeType.ellipse, { x: 10.65, y: 4.76, w: 1.65, h: 1.65,
-    line: { color: 'A994F7', width: 1.3, transparency: 52 }, fill: { color: brand.midnight, transparency: 100 } });
-  cover.addText(course, { x: .8, y: 5.9, w: 11.2, h: .64, color: 'E6DFFF', fontSize: 19, margin: 0, fit: 'shrink' });
+  cover.addImage({ data: mark, x: .75, y: .64, w: .6, h: .6, altText: 'MSPixelPulse' });
+  words(cover, 'MSPixelPulse Academy', 1.52, .76, 5.4, .34, { color: 'E9E2FF', fontSize: 16 });
+  words(cover, module, .75, 1.57, 6.8, 2.6, { color: surface, fontSize: 43, bold: true, objectName: 'Title' });
+  words(cover, course, .76, 4.58, 6.58, .95, { color: 'E9E2FF', fontSize: 21, objectName: 'Subtitle' });
+  // Editable device illustration. Its three labels come from the module's featured walkthrough.
+  const featured = slides.find((section) => section.points?.[0]?.includes('→'));
+  const example = featured?.points[0].split('→').map((label) => label.trim()).slice(0, 3) ?? ['Learn', 'Practise', 'Review'];
+  shape(cover, roundRect, 7.72, 1.52, 4.84, 4.42, '292246', 'AE9CEF');
+  shape(cover, rect, 8.03, 1.89, 4.22, .25, brand.midnight);
+  for (let i = 0; i < 3; i += 1) shape(cover, ellipse, 8.21 + i * .24, 1.97, .09, .09, 'AE9CEF');
+  for (const [index, label] of example.entries()) {
+    const y = 2.39 + .91 * index;
+    shape(cover, roundRect, 8.06, y, 4.17, .69, index % 2 ? green : brand.tint);
+    words(cover, String(index + 1), 8.19, y, .62, .69, { color: brand.violet, fontSize: 19, bold: true, align: 'center' });
+    words(cover, label, 8.99, y + .06, 2.98, .57, { fontSize: 19, bold: true });
+  }
+  words(cover, 'Illustrated walkthrough', 8.06, 5.47, 4.17, .22, { color: 'E9E2FF', fontSize: 11 });
+
   for (const [index, section] of slides.entries()) {
     const slide = pptx.addSlide();
     slide.background = { color: brand.paper };
-    slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 13.333, h: .14, line: { transparency: 100 }, fill: { color: brand.violet } });
-    slide.addText(section.title, { x: .72, y: .58, w: 11.9, h: 1.02, color: brand.ink, fontSize: 33, bold: true, fontFace: 'Arial', fit: 'shrink', margin: 0 });
+    words(slide, section.title, .75, .52, 11.83, 1.05, { fontSize: 35, bold: true, objectName: 'Title' });
     const flow = section.points[0].split('→').map((step) => step.trim());
-    const process = flow.length >= 2 && flow.length <= 4 && flow.every((step) => step.length < 42);
-    const points = process ? section.points.slice(1) : section.points;
+    const process = flow.length >= 2 && flow.length <= 4 && flow.every((step) => step.length < 54);
     if (process) {
-      const span = 11.86 / flow.length;
+      const spacing = .34;
+      const span = (11.83 - spacing * (flow.length - 1)) / flow.length;
       for (const [stepIndex, step] of flow.entries()) {
-        const x = .72 + stepIndex * span;
-        slide.addShape(pptx.ShapeType.roundRect, { x, y: 1.73, w: span - .32, h: .94,
-          line: { transparency: 100 }, fill: { color: stepIndex % 2 ? 'E8F4EE' : brand.tint } });
-        slide.addText(step, { x: x + .14, y: 1.87, w: span - .6, h: .66, align: 'center', valign: 'mid',
-          fontFace: 'Arial', fontSize: 17, bold: true, color: brand.ink, fit: 'shrink', margin: 0 });
-        if (stepIndex < flow.length - 1) slide.addText('→', { x: x + span - .31, y: 1.98, w: .3, h: .35,
-          fontFace: 'Arial', fontSize: 17, color: brand.violet, margin: 0 });
+        const x = .75 + stepIndex * (span + spacing);
+        shape(slide, roundRect, x, 1.8, span, 1.73, stepIndex % 2 ? green : brand.tint);
+        shape(slide, ellipse, x + .21, 2.02, .43, .43, brand.violet);
+        words(slide, String(stepIndex + 1), x + .21, 2.02, .43, .43, { color: surface, fontSize: 15, bold: true, align: 'center' });
+        words(slide, step, x + .22, 2.56, span - .44, .74, { fontSize: 22, bold: true });
+        if (stepIndex < flow.length - 1) shape(slide, chevron, x + span + .08, 2.51, .17, .29, brand.violet);
       }
     }
-    const rowHeight = points.length > 3 ? 1.12 : 1.42;
+    const points = process ? section.points.slice(1) : section.points;
+    const start = process ? 3.84 : 1.8;
+    const row = Math.min(process ? 1.42 : 1.58, (6.66 - start) / Math.max(1, points.length));
     for (const [pointIndex, point] of points.entries()) {
-      const y = (process ? 2.95 : 1.74) + pointIndex * rowHeight;
-      slide.addShape(pptx.ShapeType.roundRect, { x: .72, y, w: 11.86, h: rowHeight - .14, rectRadius: .1, line: { transparency: 100 }, fill: { color: pointIndex % 2 ? 'FFFFFF' : brand.tint } });
-      slide.addText(String(pointIndex + 1), { x: .98, y, w: .42, h: rowHeight - .14, valign: 'mid', fontSize: 18, bold: true, color: brand.violet, margin: 0 });
-      slide.addText(point, { x: 1.6, y: y + .06, w: 10.55, h: rowHeight - .27, valign: 'mid', fontSize: 21, color: brand.ink, fit: 'shrink', margin: 0 });
+      const y = start + pointIndex * row;
+      const tint = process && pointIndex === points.length - 1 ? green : surface;
+      shape(slide, roundRect, .75, y, 11.83, row - .14, tint, edge);
+      if (!process) {
+        words(slide, String(pointIndex + 1).padStart(2, '0'), 1.01, y + .03, .53, row - .20,
+          { color: brand.violet, fontSize: 18, bold: true });
+      }
+      const x = process ? 1.02 : 1.64;
+      words(slide, point, x, y + .035, 12.28 - x, row - .21, { fontSize: 21 });
     }
-    slide.addText('MSPixelPulse Academy', { x: .73, y: 7.01, w: 7.5, h: .22, color: brand.muted, fontSize: 11, margin: 0 });
-    slide.addText(String(index + 2), { x: 11.95, y: 7.01, w: .6, h: .22, align: 'right', color: brand.muted, fontSize: 11, margin: 0 });
+    slide.addImage({ data: mark, x: .76, y: 6.89, w: .34, h: .34, altText: 'MSPixelPulse' });
+    words(slide, String(index + 2), 11.91, 6.94, .65, .23, { align: 'right', color: brand.muted, fontSize: 12 });
+    if (section.notes) slide.addNotes(section.notes);
   }
   return Buffer.from(await pptx.write({ outputType: 'nodebuffer', compression: true }));
 }

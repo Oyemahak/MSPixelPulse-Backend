@@ -129,9 +129,11 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
   const assignmentPath = course + '/assignments';
   const assignmentFields = { title: 'Practice task', instructions: 'Describe what you learned.', maxMarks: 10 };
   assert.equal((await request('student', 'POST', assignmentPath, assignmentFields)).code, 403);
-  const assignmentResult = await request('other-tutor', 'POST', assignmentPath, assignmentFields);
-  assert.equal(assignmentResult.code, 201);
-  const assignment = assignmentPath + '/' + assignmentResult.data.id;
+  assert.equal((await request('other-tutor', 'POST', assignmentPath, assignmentFields)).code, 400);
+  const { rows: [legacyAssignment] } = await sql.query(`INSERT INTO academy.assignments
+    (course_id,title,instructions,max_marks) VALUES($1,$2,$3,$4) RETURNING id`,
+    [id, assignmentFields.title, assignmentFields.instructions, assignmentFields.maxMarks]);
+  const assignment = assignmentPath + '/' + legacyAssignment.id;
   assert.equal((await request('other-student', 'GET', assignment)).code, 404);
   const answer = { answer: 'First answer', previousAttempt: null, revision: null };
   const draft = await request('student', 'PUT', assignment + '/draft', answer);
@@ -165,7 +167,7 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
   assert.deepEqual(await ids('student'), []);
   const { rows } = await sql.query('SELECT action,subject_user_id FROM academy.audit_events WHERE course_id = $1', [id]);
   assert.deepEqual(rows.map(r => r.action).sort(), [
-    'assignment.created', 'assignment.graded', 'assignment.needs_revision', 'assignment.submitted', 'assignment.submitted',
+    'assignment.graded', 'assignment.needs_revision', 'assignment.submitted', 'assignment.submitted',
     'course.archived', 'course.created', 'course.published', 'lesson.created', 'lesson.updated', 'material.added', 'module.created',
     'student.assigned', 'student.assigned', 'student.removed', 'tutor.assigned',
   ]);

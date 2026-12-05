@@ -1,10 +1,13 @@
 import sanitizeHtml from 'sanitize-html';
 import { AcademyError } from './database.js';
 
-const tags = ['p', 'br', 'h2', 'h3', 'h4', 'strong', 'em', 'u', 's', 'a', 'ul', 'ol', 'li',
+const tags = ['p', 'br', 'h2', 'h3', 'h4', 'strong', 'em', 'u', 's', 'a', 'span', 'ul', 'ol', 'li',
   'blockquote', 'pre', 'code', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'img'];
+const tones = new Set(['teal', 'blue', 'plum', 'amber']);
+const toneAttributes = ['data-academy-color', 'data-academy-highlight'];
 const attributes = {
   a: ['href', 'target', 'rel'],
+  span: toneAttributes,
   img: ['src', 'alt', 'title', 'loading', 'referrerpolicy'],
   th: ['colspan', 'rowspan'],
   td: ['colspan', 'rowspan'],
@@ -39,6 +42,10 @@ export function sanitizeAcademyHtml(html, { images = true } = {}) {
     transformTags: {
       b: 'strong',
       i: 'em',
+      span: (_tag, attrs) => ({
+        tagName: 'span',
+        attribs: Object.fromEntries(toneAttributes.filter((key) => tones.has(attrs[key])).map((key) => [key, attrs[key]])),
+      }),
       a: (_tag, attrs) => {
         const href = httpsAcademyUrl(attrs.href);
         return href

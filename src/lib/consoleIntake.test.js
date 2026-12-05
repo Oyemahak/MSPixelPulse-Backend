@@ -100,6 +100,8 @@ test("no request is made unless both variables are set and the URL is https", as
 test("timeouts, network errors and error statuses never throw and log only a short code", async () => {
   const logged = [];
   const originalWarn = console.warn;
+  // AbortSignal.timeout does not hold the event loop open for a mocked fetch.
+  const keepAlive = setInterval(() => {}, 1000);
   console.warn = (...args) => logged.push(args.join(" "));
   try {
     const hanging = (url, options) => new Promise((resolve, reject) => {
@@ -120,6 +122,7 @@ test("timeouts, network errors and error statuses never throw and log only a sho
       { status: "failed", code: "CONSOLE_INTAKE_HTTP_401" },
     );
   } finally {
+    clearInterval(keepAlive);
     console.warn = originalWarn;
   }
   assert.equal(logged.length, 3);

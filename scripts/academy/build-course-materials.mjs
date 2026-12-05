@@ -3,20 +3,31 @@ import { join } from 'node:path';
 import { studioFile } from '../../src/features/academy/studioDocuments.js';
 import { createCertificatePdf, sampleCertificate } from '../../src/features/academy/certificatePdf.js';
 
-const folder = process.argv[2];
+const [folder, outputFolder] = process.argv.slice(2);
 if (!folder) throw new Error('Pass the local Digital Life Mastery materials folder.');
 const source = JSON.parse(await readFile(join(folder, '.build', 'lesson-source.json'), 'utf8'));
 const curriculum = JSON.parse(await readFile(join(folder, '.build', 'curriculum.json'), 'utf8'));
-await mkdir(join(folder, 'materials'), { recursive: true });
+const lessons = outputFolder ? new Map(JSON.parse(await readFile(join(folder, '.build', 'refinements.json'), 'utf8'))
+  .map((lesson) => [lesson.key, lesson])) : null;
+const destination = outputFolder || join(folder, 'materials');
+await mkdir(destination, { recursive: true });
 for (const [index, item] of source.entries()) {
   const module = curriculum.modules[index];
+  const example = lessons?.get(module.key);
   const slides = [
     { title: 'What you’ll be able to do', points: item.outcomes },
+    ...(example ? [{ title: example.title, points: [example.diagram.join(' → '), example.goal, example.tip],
+      notes: item.sources.map(([label, url]) => label + '\n' + url).join('\n\n') }] : []),
     ...item.lessons.map(([title, instruction, flow, practice]) => ({ title, points: [flow, instruction, practice] })),
     { title: 'Follow the demonstration', points: item.demo },
     { title: 'What to check if you get stuck', points: [item.mistake, 'Try the step again with a sample file.', 'Write down what happened before changing another setting.'] },
-    { title: item.assignment, points: item.homework },
-    { title: 'What finished work looks like', points: [item.example, 'Open your work once before submitting it.', 'Keep private details out of anything you share.'] },
+    ...(example ? [
+      { title: 'Try it with a sample', points: example.steps },
+      { title: 'Ready for the module quiz?', points: ['Review the walkthrough if you get stuck.', 'Answer 10 questions in My Homework. Each question is worth 10 points.', 'Review the explanations after you submit.'] },
+    ] : [
+      { title: item.assignment, points: item.homework },
+      { title: 'What finished work looks like', points: [item.example, 'Open your work once before submitting it.', 'Keep private details out of anything you share.'] },
+    ]),
   ];
   const handout = [
     'Learning goals', ...item.outcomes.map((line) => '• ' + line), '',
@@ -29,9 +40,10 @@ for (const [index, item] of source.entries()) {
   const draft = { title: curriculum.title, modules: [{ title: module.title, slides, handout }] };
   for (const { filename } of module.materials) {
     const format = filename.split('.').at(-1);
+    if (outputFolder && format !== 'pptx') continue;
     const artifact = await studioFile(draft, 0, format);
-    await writeFile(join(folder, 'materials', filename), artifact.buffer);
+    await writeFile(join(destination, filename), artifact.buffer);
   }
-  console.log(module.title + ' · ' + (slides.length + 1) + ' slides and one PDF');
+  console.log(module.title + ' · ' + (slides.length + 1) + ' slides' + (outputFolder ? '' : ' and one PDF'));
 }
-await writeFile(join(folder, 'Sample Certificate of Completion.pdf'), await createCertificatePdf(sampleCertificate));
+if (!outputFolder) await writeFile(join(folder, 'Sample Certificate of Completion.pdf'), await createCertificatePdf(sampleCertificate));
