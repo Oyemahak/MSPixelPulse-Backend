@@ -8,7 +8,7 @@ import { migrate } from '../../../scripts/academy/migrate.mjs';
 import { academyRouter } from './routes.js';
 import { addLesson, addModule, completeLesson, readOutline } from './content.js';
 import { createCourse, addCourseMember, setCourseStatus } from './courses.js';
-import { createAssignment, writeAnswer } from './assignments.js';
+import { writeAnswer } from './assignments.js';
 import { createSession, recordAttendance, updateEnrollment } from './operationsData.js';
 import { createRecurrence, changeRecurrence } from './recurrences.js';
 import { generateStudioDraft, updateStudioSettings } from './studioUsage.js';
@@ -51,8 +51,9 @@ test('V1 tutoring workflows preserve access, payment history, and approved chang
   const module = await addModule(db,tutor,course.id,{title:'Practice'});
   const first = await addLesson(db,tutor,course.id,module.id,{title:'First',instructions:'Begin here'});
   const second = await addLesson(db,tutor,course.id,module.id,{title:'Second',instructions:'Private until unlocked'});
-  const assignment = await createAssignment(db,tutor,course.id,{title:'Homework',instructions:'Explain one step',lessonId:first.id});
-  const lockedAssignment = await createAssignment(db,tutor,course.id,{title:'Next homework',instructions:'Hidden until unlocked',lessonId:second.id});
+  const { rows: [assignment, lockedAssignment] } = await client.query(`INSERT INTO academy.assignments
+    (course_id,lesson_id,title,instructions) VALUES($1,$2,'Homework','Explain one step'),
+    ($1,$3,'Next homework','Hidden until unlocked') RETURNING id`, [course.id, first.id, second.id]);
   const pdf = randomUUID();
   const pptx = randomUUID();
   for (const [id,mime] of [[pdf,'application/pdf'],[pptx,'application/vnd.openxmlformats-officedocument.presentationml.presentation']]) {

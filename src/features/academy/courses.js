@@ -180,9 +180,12 @@ export async function duplicateCourse(db, actor, courseId) {
     }
     const { rows: assignments } = await client.query('SELECT * FROM academy.assignments WHERE course_id=$1', [courseId]);
     for (const assignment of assignments) {
-      await client.query(
-        'INSERT INTO academy.assignments(course_id,lesson_id,title,instructions,instructions_html,max_marks) VALUES($1,$2,$3,$4,$5,$6)',
+      const { rows: [copy] } = await client.query(
+        'INSERT INTO academy.assignments(course_id,lesson_id,title,instructions,instructions_html,max_marks) VALUES($1,$2,$3,$4,$5,$6) RETURNING id',
         [course.id, lessonsById.get(assignment.lesson_id) ?? null, assignment.title, assignment.instructions, assignment.instructions_html, assignment.max_marks]);
+      await client.query(`INSERT INTO academy.assignment_quiz_versions(course_id,assignment_id,version,questions,created_by)
+        SELECT $2,$3,1,questions,$4 FROM academy.assignment_quiz_versions WHERE assignment_id=$1 ORDER BY version DESC LIMIT 1`,
+        [assignment.id, course.id, copy.id, actor.id]);
     }
     await audit(client,actor,'course.duplicated',course.id);
     return course;

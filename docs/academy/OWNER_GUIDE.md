@@ -14,18 +14,37 @@
 ## Courses and lessons
 
 Choose **Create manually** to make a draft. Open **Lessons** to add modules
-and lessons. The up and down controls change their order. Open **Assignments**
-to add or edit homework and optionally attach it to a lesson. The lesson's
-material controls upload, rename, order, replace, or remove an item.
+and lessons. Use the up and down controls to change their order. Drag the
+course outline divider, or focus the divider and use the arrow keys. Choose
+**Focus view** to maximize the workspace and **Reset course layout** to restore
+the default. Smaller screens use the **Course outline** button.
 
-Open **Manage** to publish or archive a course and set when the next lesson
-opens. In assignment mode, submitting practice or tutor-confirmed
-completion unlocks the next lesson. For an exception, open the target
-lesson, choose **Unlock for a student**, and enter a reason.
+Use **Edit lesson** for rich text. Use **Add lesson blocks** or **Manage lesson
+blocks** for visual steps, a checklist, a tip, a comparison, an example, or
+an image with optional annotations. Use the block controls to move, copy or
+remove an item. Save blocks to update the lesson. Practice checkboxes and
+steps do not affect grades or progression.
 
-Students can read a private PDF directly in **Lesson materials**. Provide a
-PDF guide when uploading an editable PowerPoint for staff. Certificate PDF
-downloads remain available to their recipients.
+Keep the editable PowerPoint and a matching PDF rendered from its actual
+slides in the lesson's private materials. Use the suffix `-slides.pdf` for
+the rendered file. Students see the single **Presentation** viewer with
+slide controls, swipe and expanded viewing. The editable file remains
+staff-only. Certificate PDF downloads remain available.
+
+## Manage quizzes
+
+Open **Quizzes**, choose a lesson, and add or edit a quiz. Every quiz needs
+10 questions and exactly 100 points. Start with 10 points per question.
+Choose single answer, multiple answers, true or false, image or icon
+choice, ordered steps, matching or a short answer. Add an explanation for
+each answer. Choose **Draft with Claude** for a proposal you can review and
+edit before publishing. Manual entry remains available.
+
+Students open **My Homework** to submit. Scores, correct answers and
+explanations appear after submission. A submitted quiz opens the next
+lesson in assignment progression mode. Existing work remains under
+submission history. If a student needs access ahead of the sequence, open
+the target lesson and choose **Unlock for a student** with a reason.
 
 ## Draft with Claude
 
@@ -100,5 +119,6 @@ test with disposable accounts. Apply checksummed schema migrations in
 staging before production. Deploy backend first, then frontend, and verify
 the branded URLs. If rollback is required, switch the frontend deployment
 first and leave additive schema migrations in place. The private curriculum
-refinement script can restore its backup only while the refined text still
-matches the release.
+release tools save the previous assignment copy, lesson instructions, and
+Drive file identifiers in restricted local backup files. Original teaching
+files stay in Drive. Check for subsequent edits before restoring a backup.

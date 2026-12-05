@@ -5,7 +5,7 @@ import { requireLesson } from './content.js';
 import { googleDrive } from '../../google/drive.js';
 import { academyDriveStorage } from './materials.js';
 import { academyModels, checkClaude, claudeConfigured } from './claude.js';
-import { studioInput, validateStudioResult, readableDraft } from './studioContent.js';
+import { quizDraftInput, studioInput, validateStudioResult, readableDraft } from './studioContent.js';
 import { requireStaff, studioSettings, studioUsage, studioUuid, generateStudioDraft, updateStudioSettings } from './studioUsage.js';
 import { studioFile } from './studioDocuments.js';
 import { registerStudioProposals } from './studioProposals.js';
@@ -44,12 +44,10 @@ async function applyDraft(db, actor, id, body) {
       const { rows: [lesson] } = await client.query(
         'INSERT INTO academy.lessons(module_id,position,title,instructions) VALUES($1,1,$2,$3) RETURNING id',
         [unit.id, module.title, lessonText]);
-      if (module.assignment) await client.query(
-        'INSERT INTO academy.assignments(course_id,lesson_id,title,instructions,max_marks) VALUES($1,$2,$3,$4,NULL)',
-        [course.id, lesson.id, ('Practice · ' + module.title).slice(0, 160), module.assignment]);
+      const notes = [module.tutorNotes, module.assignment && 'Practice ideas\n' + module.assignment].filter(Boolean).join('\n\n');
       await client.query(
         'INSERT INTO academy.lesson_teaching_notes(lesson_id,notes,criteria,quiz,revision_script) VALUES($1,$2,$3,$4,$5)',
-        [lesson.id, module.tutorNotes, JSON.stringify(module.criteria), JSON.stringify(module.quiz), module.revisionScript]);
+        [lesson.id, notes, JSON.stringify(module.criteria), JSON.stringify(module.quiz), module.revisionScript]);
     }
     await client.query('UPDATE academy.ai_generations SET saved_course_id=$2,result=$3 WHERE id=$1', [id, course.id, JSON.stringify(draft)]);
     await client.query("INSERT INTO academy.audit_events(actor_id,course_id,action) VALUES($1,$2,'ai.course.saved')", [actor.id, course.id]);
@@ -109,6 +107,23 @@ export function registerGeneration(router, database, handle, generator) {
       courseId: course.id, kind: 'lesson-text', reuse: false,
     }, fixtureProvider);
     res.json(result);
+  }));
+  router.post('/courses/:courseId/draft-quiz', handle(async (req, res) => {
+    const db = database();
+    const actor = req.academyActor;
+    const course = await requireCourse(db, actor, req.params.courseId, { edit: true });
+    if (course.status === 'archived') throw new AcademyError(409, 'Reopen this course to draft a quiz.');
+    let lesson;
+    if (req.body?.lessonId) {
+      const { id } = await requireLesson(db, course.id, req.body.lessonId);
+      const { rows: [selected] } = await db.query('SELECT title,instructions FROM academy.lessons WHERE id=$1', [id]);
+      lesson = selected;
+    }
+    const input = quizDraftInput(req.body?.topic, lesson);
+    const fixtureProvider = generator?.quizDraft && { ready: () => generator.ready(), generate: generator.quizDraft };
+    res.json(await generateStudioDraft(db, actor, input, {
+      courseId: course.id, kind: 'quiz', requestKey: req.body?.requestKey, reuse: !req.body?.regenerate,
+    }, fixtureProvider));
   }));
   router.get('/studio/status', handle(async (req, res) => {
     requireStaff(req.academyActor);
