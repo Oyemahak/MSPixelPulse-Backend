@@ -2,6 +2,7 @@
 
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
+import { PORTAL_ROLES } from '../lib/accountPolicy.js';
 
 import {
   createProviderModel,
@@ -43,11 +44,7 @@ const UserSchema =
 
       role: {
         type: String,
-        enum: [
-          'admin',
-          'developer',
-          'client',
-        ],
+        enum: [...PORTAL_ROLES],
         default:
           'client',
       },
@@ -106,9 +103,7 @@ const UserSchema =
 
         requestedRole: {
           type: String,
-          enum: [
-            'client',
-          ],
+          enum: [...PORTAL_ROLES],
           default:
             'client',
         },

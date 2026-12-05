@@ -1,5 +1,6 @@
 // src/features/admin/controllers/admin.controller.js
 
+import { invalidateAuthUser } from '../../../middleware/auth.js';
 import User from '../../../models/User.js';
 import Project from '../../../models/Project.js';
 import Lead from '../../../models/Lead.js';
@@ -10,6 +11,7 @@ import {
 } from '../../../lib/validation.js';
 
 import {
+  PORTAL_ROLES,
   activeAccountPatch,
   isPrimarySuperAdminEmail,
   isProtectedAccount,
@@ -32,12 +34,6 @@ const ADMIN_ONLY_FIELDS = [
   'isProtected',
   'accountStatus',
   'protectedReason',
-];
-
-const VALID_ROLES = [
-  'admin',
-  'developer',
-  'client',
 ];
 
 const VALID_ACCOUNT_STATUSES = [
@@ -528,7 +524,7 @@ export async function createUser(
   }
 
   if (
-    !VALID_ROLES.includes(
+    !PORTAL_ROLES.includes(
       role,
     )
   ) {
@@ -582,6 +578,7 @@ export async function createUser(
 
       role,
       status,
+      ...(role === 'student' ? { themePreference: 'light' } : {}),
 
       accountStatus:
         status,
@@ -791,8 +788,8 @@ export async function updateUser(
   }
 
   if (
-    patch.role &&
-    !VALID_ROLES.includes(
+    Object.hasOwn(patch, 'role') &&
+    !PORTAL_ROLES.includes(
       patch.role,
     )
   ) {
@@ -805,7 +802,7 @@ export async function updateUser(
   }
 
   if (
-    patch.status &&
+    Object.hasOwn(patch, 'status') &&
     !VALID_ACCOUNT_STATUSES.includes(
       patch.status,
     )
@@ -891,6 +888,7 @@ export async function updateUser(
   }
 
   await user.save();
+  invalidateAuthUser(user._id);
 
   const safe =
     await User.findById(
@@ -963,6 +961,7 @@ export async function deleteUser(
     await deleteUserPermanently(
       user,
     );
+  invalidateAuthUser(user._id);
 
   return res.json({
     ok: true,
@@ -1044,6 +1043,7 @@ export async function setUserPassword(
     new Date();
 
   await user.save();
+  invalidateAuthUser(user._id);
 
   return res.json({
     ok: true,
@@ -1090,12 +1090,13 @@ export async function approveUser(
   );
 
   await user.save();
+  invalidateAuthUser(user._id);
 
   await emitPortalEvent({
     type: 'account_approved', category: 'system', title: `Account activated - ${user.name || user.email}`,
-    message: 'The client account was approved and activated.', actor: req.user,
+    message: 'The account was approved and activated.', actor: req.user,
     relatedEntityType: 'User', relatedEntityId: String(user._id), actionUrl: '/admin/users',
-    actionUrlByRole: { client: '/client/dashboard' }, targets: { admins: true, userIds: [user._id] },
+    actionUrlByRole: { client: '/client/dashboard', tutor: '/tutor/dashboard', student: '/student/dashboard' }, targets: { admins: true, userIds: [user._id] },
     dedupeKey: `account-approved:${String(user._id)}:${String(user.updatedAt || Date.now())}`,
   });
 
@@ -1185,10 +1186,11 @@ export async function rejectUser(
   };
 
   await user.save();
+  invalidateAuthUser(user._id);
 
   await emitPortalEvent({
     type: 'account_declined', category: 'system', title: `Account access declined - ${user.name || user.email}`,
-    message: 'The pending client account request was declined.', actor: req.user,
+    message: 'The pending account request was declined.', actor: req.user,
     relatedEntityType: 'User', relatedEntityId: String(user._id), actionUrl: '/admin/users',
     targets: { admins: true }, dedupeKey: `account-declined:${String(user._id)}:${String(user.updatedAt || Date.now())}`,
   });
@@ -1225,7 +1227,7 @@ export async function updateRole(
     req.body || {};
 
   if (
-    !VALID_ROLES.includes(
+    !PORTAL_ROLES.includes(
       role,
     )
   ) {
@@ -1287,6 +1289,7 @@ export async function updateRole(
   }
 
   await user.save();
+  invalidateAuthUser(user._id);
 
   return res.json({
     user:

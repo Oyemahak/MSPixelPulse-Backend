@@ -1,5 +1,9 @@
 // src/lib/accountPolicy.js
 
+export const AGENCY_ROLES = Object.freeze(['admin', 'client', 'developer']);
+export const ACADEMY_ROLES = Object.freeze(['tutor', 'student']);
+export const PORTAL_ROLES = Object.freeze([...AGENCY_ROLES, ...ACADEMY_ROLES]);
+
 export const DEFAULT_SUPER_ADMIN_EMAIL =
   'mahakpateluiux@gmail.com';
 
@@ -141,6 +145,10 @@ export function accountAccessState(user) {
       allowed: false,
       reason: 'missing',
     };
+  }
+
+  if (!PORTAL_ROLES.includes(user.role)) {
+    return { allowed: false, reason: 'unknown-role' };
   }
 
   if (

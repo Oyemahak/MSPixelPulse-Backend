@@ -26,6 +26,7 @@ import {
   projectAccessError,
 } from '../lib/projectAccess.js';
 
+import { ACADEMY_ROLES } from '../lib/accountPolicy.js';
 import {
   storageProviderName,
 } from '../config/providers.js';
@@ -1042,6 +1043,10 @@ router.get(
               error:
                 'Unauthorized',
             });
+        }
+
+        if (ACADEMY_ROLES.includes(req.user.role) && record.category !== 'profile') {
+          return res.status(403).json({ error: 'Forbidden' });
         }
 
         if (

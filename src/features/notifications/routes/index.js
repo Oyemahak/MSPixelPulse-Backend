@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireAuth } from '../../../middleware/auth.js';
+import { requireAuth, requireSharedAuth } from '../../../middleware/auth.js';
 import {
   getNotificationSettings,
   listNotifications,
@@ -10,9 +10,9 @@ import {
 
 const router = Router();
 
-router.get('/', requireAuth, listNotifications);
-router.patch('/read-all', requireAuth, markAllNotificationsRead);
-router.patch('/:notificationId/read', requireAuth, markNotificationRead);
+router.get('/', requireSharedAuth, listNotifications);
+router.patch('/read-all', requireSharedAuth, markAllNotificationsRead);
+router.patch('/:notificationId/read', requireSharedAuth, markNotificationRead);
 router.get('/settings/operational', requireAuth, getNotificationSettings);
 router.patch('/settings/operational', requireAuth, updateNotificationSettings);
 

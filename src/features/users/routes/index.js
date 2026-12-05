@@ -5,7 +5,7 @@ import {
 } from 'express';
 
 import {
-  requireAuth,
+  requireSharedAuth,
 } from '../../../middleware/auth.js';
 
 import {
@@ -22,25 +22,25 @@ const router =
 
 router.get(
   '/me',
-  requireAuth,
+  requireSharedAuth,
   getMyProfile,
 );
 
 router.patch(
   '/me',
-  requireAuth,
+  requireSharedAuth,
   updateMyProfile,
 );
 
 router.post(
   '/me/presence',
-  requireAuth,
+  requireSharedAuth,
   heartbeatPresence,
 );
 
 router.post(
   '/me/avatar',
-  requireAuth,
+  requireSharedAuth,
   upload.single(
     'avatar',
   ),
@@ -49,7 +49,7 @@ router.post(
 
 router.delete(
   '/me/avatar',
-  requireAuth,
+  requireSharedAuth,
   deleteMyAvatar,
 );
 

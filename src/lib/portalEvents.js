@@ -1,4 +1,5 @@
 import PortalNotification from '../models/PortalNotification.js';
+import { AGENCY_ROLES, ACADEMY_ROLES } from './accountPolicy.js';
 import Project from '../models/Project.js';
 import SiteContent from '../models/SiteContent.js';
 import User from '../models/User.js';
@@ -77,16 +78,16 @@ function eventSubject(category, title) {
   return `[MSP:${CATEGORY_TAGS[category] || 'SYSTEM'}] ${clean(title, 180)}`;
 }
 
-function uniqueUsers(users = []) {
+function uniqueUsers(users = [], academyRoles = []) {
   const map = new Map();
   for (const user of users.filter(Boolean)) {
     const id = idOf(user);
-    if (id && ['admin', 'developer', 'client'].includes(user.role)) map.set(id, user);
+    if (id && (AGENCY_ROLES.includes(user.role) || academyRoles.includes(user.role))) map.set(id, user);
   }
   return [...map.values()];
 }
 
-async function resolveRecipients({ actor, project, targets = {} }) {
+async function resolveRecipients({ actor, project, targets = {}, actionUrlByRole }) {
   const actorId = idOf(actor);
   const resolvedProject = project
     ? (typeof project === 'object' && (project._id || project.id) ? project : await Project.findById(project).lean())
@@ -102,7 +103,9 @@ async function resolveRecipients({ actor, project, targets = {} }) {
 
   return {
     project: resolvedProject,
-    recipients: uniqueUsers(users).filter((user) => !targets.excludeActor || idOf(user) !== actorId),
+    recipients: uniqueUsers(users, ACADEMY_ROLES.filter(role => actionUrlByRole?.[role]))
+      .filter(user => !ACADEMY_ROLES.includes(user.role) || requestedIds.includes(idOf(user)))
+      .filter(user => !targets.excludeActor || idOf(user) !== actorId),
   };
 }
 
@@ -154,6 +157,7 @@ export async function emitPortalEvent({
       actor,
       project,
       targets: { excludeActor: true, ...targets },
+      actionUrlByRole,
     });
     const actorId = idOf(actor);
     const projectId = idOf(resolvedProject);

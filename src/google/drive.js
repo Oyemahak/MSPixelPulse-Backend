@@ -71,6 +71,8 @@ export class GoogleDriveService {
       fields: 'files(id,name,parents,appProperties,createdTime,modifiedTime)',
       pageSize: 10,
       spaces: 'drive',
+      supportsAllDrives: true,
+      includeItemsFromAllDrives: true,
     }));
     return response.data.files?.[0] || null;
   }
@@ -78,6 +80,7 @@ export class GoogleDriveService {
   async createFolder({ name, parentId, appProperties = {} }) {
     const drive = await this.drive();
     const response = await withGoogleRetry(() => drive.files.create({
+      supportsAllDrives: true,
       requestBody: {
         name: String(name),
         mimeType: 'application/vnd.google-apps.folder',
@@ -141,7 +144,7 @@ export class GoogleDriveService {
     const timeout = setTimeout(() => controller.abort(), 15_000);
     try {
       const response = await withGoogleRetry(() => fetch(
-        'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size,parents,appProperties,createdTime,modifiedTime,md5Checksum',
+        'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,mimeType,size,parents,appProperties,createdTime,modifiedTime,md5Checksum',
         {
           method: 'POST',
           signal: controller.signal,
@@ -177,6 +180,7 @@ export class GoogleDriveService {
     const drive = await this.drive();
     const response = await withGoogleRetry(() => drive.files.get({
       fileId,
+      supportsAllDrives: true,
       fields: 'id,name,mimeType,size,parents,appProperties,createdTime,modifiedTime,md5Checksum,trashed',
     }));
     return response.data;
@@ -184,7 +188,7 @@ export class GoogleDriveService {
 
   async downloadStream(fileId) {
     const drive = await this.drive();
-    const response = await withGoogleRetry(() => drive.files.get({ fileId, alt: 'media' }, { responseType: 'stream' }));
+    const response = await withGoogleRetry(() => drive.files.get({ fileId, alt: 'media', supportsAllDrives: true }, { responseType: 'stream' }));
     return response.data;
   }
 

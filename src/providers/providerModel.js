@@ -314,6 +314,10 @@ class GoogleModelAdapter {
         record.passwordChangedAt = now;
         record.authVersion = current ? Number(current.authVersion || 0) + 1 : Number(record.authVersion || 0);
       }
+      // A role change or suspension must invalidate tokens even after reactivation.
+      if (current && ['role', 'status', 'accountStatus'].some(key => current[key] !== record[key])) {
+        record.authVersion = Number(current.authVersion || 0) + 1;
+      }
       record.status = record.status || record.accountStatus || 'pending';
       record.accountStatus = record.accountStatus || record.status;
       record.applicationStatus = record.applicationStatus || record.accessApplication?.status || 'pending';

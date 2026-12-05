@@ -1,12 +1,13 @@
+import { PORTAL_ROLES } from '../lib/accountPolicy.js';
 import mongoose from 'mongoose';
 import { createProviderModel } from '../providers/providerModel.js';
 
 const PortalNotificationSchema = new mongoose.Schema(
   {
     recipient: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-    recipientRole: { type: String, enum: ['admin', 'developer', 'client'], required: true, index: true },
+    recipientRole: { type: String, enum: [...PORTAL_ROLES], required: true, index: true },
     actor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
-    actorRole: { type: String, enum: ['', 'admin', 'developer', 'client', 'system'], default: '' },
+    actorRole: { type: String, enum: ['', ...PORTAL_ROLES, 'system'], default: '' },
     type: { type: String, required: true, trim: true, index: true },
     category: { type: String, required: true, trim: true, index: true },
     title: { type: String, required: true, trim: true },

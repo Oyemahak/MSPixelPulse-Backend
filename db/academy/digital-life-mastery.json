@@ -1,0 +1,18 @@
+{
+  "title": "Digital Life Mastery",
+  "slug": "digital-life-mastery",
+  "description": "Practical training for adults who want to use everyday technology independently and confidently.",
+  "modules": [
+    ["Apple Device Mastery", "iPhone, MacBook, AirDrop, iCloud and shortcuts"],
+    ["Digital Documents", "Scan, sign, edit, organize and share PDFs"],
+    ["Personal Organization", "Notes, Reminders, Calendar, Contacts and Siri"],
+    ["Everyday Applications", "Maps, transportation, shopping, Wallet and translation"],
+    ["Digital Safety", "Passwords, scams, privacy, backups and account recovery"],
+    ["Photography and Creativity", "Photo editing, organization and Canva"],
+    ["Digital Communication", "WhatsApp, FaceTime, online meetings and sharing"],
+    ["Personal and Business Productivity", "Appointments, clients, invoices and promotional content"],
+    ["Artificial Intelligence", "ChatGPT, Gemini, voice interaction, image understanding and safe AI usage"],
+    ["Digital Independence", "Troubleshooting, practical revision and final assessment"]
+  ],
+  "minutesPerModule": 120
+}
