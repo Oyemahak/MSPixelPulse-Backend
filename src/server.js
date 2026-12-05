@@ -17,7 +17,7 @@ import { sanitizeErrorCategory } from './config/env.js';
 import { corsOptions } from './config/cors.js';
 import { jwtSecret } from './utils/jwt.js';
 import { canReadProject } from './lib/projectAccess.js';
-import { isPortalAccountActive } from './lib/accountPolicy.js';
+import { AGENCY_ROLES, isPortalAccountActive } from './lib/accountPolicy.js';
 
 import {
   dataProviderName,
@@ -85,6 +85,7 @@ async function boot() {
 
       if (
         !isPortalAccountActive(user) ||
+        !AGENCY_ROLES.includes(user.role) ||
         Number(payload.ver || 0) !==
           Number(user?.authVersion || 0)
       ) {

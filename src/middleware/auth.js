@@ -3,6 +3,8 @@
 import jwt from "jsonwebtoken";
 
 import {
+  ACADEMY_ROLES,
+  AGENCY_ROLES,
   accountAccessState,
 } from "../lib/accountPolicy.js";
 
@@ -169,6 +171,7 @@ export function clearAuthCache() {
 
 async function validateSession(
   payload,
+  fresh = false,
 ) {
   const id = payload?.id;
 
@@ -180,6 +183,13 @@ async function validateSession(
     authVersion(
       payload.ver,
     );
+
+  if (fresh || ACADEMY_ROLES.includes(payload.role)) {
+    const user = await usersRepository.findById(id, { fresh: true });
+    return user && (!payload.role || payload.role === user.role) &&
+      authVersion(user.authVersion) === tokenVersion && accountAccessState(user).allowed
+      ? user : null;
+  }
 
   /*
    * Fast path:
@@ -285,10 +295,11 @@ async function validateSession(
   }
 }
 
-export async function requireAuth(
+async function authenticate(
   req,
   res,
   next,
+  { agencyOnly = false, fresh = false } = {},
 ) {
   const token =
     getRequestToken(req);
@@ -319,7 +330,7 @@ export async function requireAuth(
   try {
     const user =
       await validateSession(
-        payload,
+        payload, fresh,
       );
 
     if (!user) {
@@ -328,6 +339,10 @@ export async function requireAuth(
         .json({
           message: "Unauthorized",
         });
+    }
+
+    if (agencyOnly && !AGENCY_ROLES.includes(user.role)) {
+      return res.status(403).json({ message: "Forbidden" });
     }
 
     req.user = user;
@@ -354,6 +369,20 @@ export async function requireAuth(
           "AUTH_PROVIDER_UNAVAILABLE",
       });
   }
+}
+
+// Existing agency routers remain closed to Academy-only accounts by default.
+export function requireAuth(req, res, next) {
+  return authenticate(req, res, next, { agencyOnly: true });
+}
+
+export function requireSharedAuth(req, res, next) {
+  return authenticate(req, res, next);
+}
+
+// Academy access checks use the current account, including for administrator sessions.
+export function requirePortalAuth(req, res, next) {
+  return authenticate(req, res, next, { fresh: true });
 }
 
 export async function optionalAuth(

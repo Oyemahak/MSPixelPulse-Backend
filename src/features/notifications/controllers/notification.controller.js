@@ -1,3 +1,4 @@
+import { ACADEMY_ROLES } from '../../../lib/accountPolicy.js';
 import PortalNotification from '../../../models/PortalNotification.js';
 import SiteContent from '../../../models/SiteContent.js';
 import {
@@ -10,6 +11,12 @@ function userId(req) {
   return String(req.user?._id || '');
 }
 
+function recipientScope(req) {
+  const filter = { recipient: userId(req) };
+  if (ACADEMY_ROLES.includes(req.user?.role)) filter.recipientRole = req.user.role;
+  return filter;
+}
+
 function boundedNumber(value, fallback, min, max) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? Math.min(max, Math.max(min, Math.floor(parsed))) : fallback;
@@ -19,14 +26,14 @@ export async function listNotifications(req, res, next) {
   try {
     const page = boundedNumber(req.query.page, 1, 1, 10000);
     const limit = boundedNumber(req.query.limit, 30, 1, 100);
-    const filter = { recipient: userId(req) };
+    const filter = recipientScope(req);
     if (req.query.filter === 'unread') filter.readAt = null;
     if (PORTAL_EVENT_CATEGORIES.includes(String(req.query.category || ''))) filter.category = req.query.category;
 
     const [notifications, total, unreadCount] = await Promise.all([
       PortalNotification.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
       PortalNotification.countDocuments(filter),
-      PortalNotification.countDocuments({ recipient: userId(req), readAt: null }),
+      PortalNotification.countDocuments({ ...recipientScope(req), readAt: null }),
     ]);
 
     return res.json({ notifications, unreadCount, page, limit, total, hasMore: page * limit < total });
@@ -37,7 +44,7 @@ export async function listNotifications(req, res, next) {
 
 export async function markNotificationRead(req, res, next) {
   try {
-    const notification = await PortalNotification.findOne({ _id: req.params.notificationId, recipient: userId(req) });
+    const notification = await PortalNotification.findOne({ _id: req.params.notificationId, ...recipientScope(req) });
     if (!notification) return res.status(404).json({ error: 'Notification not found' });
     if (!notification.readAt) {
       notification.readAt = new Date();
@@ -51,7 +58,7 @@ export async function markNotificationRead(req, res, next) {
 
 export async function markAllNotificationsRead(req, res, next) {
   try {
-    const unread = await PortalNotification.find({ recipient: userId(req), readAt: null }).limit(1000);
+    const unread = await PortalNotification.find({ ...recipientScope(req), readAt: null }).limit(1000);
     const readAt = new Date();
     await Promise.all(unread.map(async (notification) => {
       notification.readAt = readAt;

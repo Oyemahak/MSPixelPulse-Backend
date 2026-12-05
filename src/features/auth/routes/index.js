@@ -11,7 +11,7 @@ import {
 
 import {
   optionalAuth,
-  requireAuth,
+  requireSharedAuth,
 } from '../../../middleware/auth.js';
 
 const router = Router();
@@ -29,7 +29,7 @@ router.post(
 
 router.get(
   '/me',
-  requireAuth,
+  requireSharedAuth,
   me,
 );
 
