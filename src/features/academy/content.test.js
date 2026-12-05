@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {PGlite} from '@electric-sql/pglite';
+import { migrate } from '../../../scripts/academy/migrate.mjs';
+import {addLesson, addModule, completeLesson, readOutline} from './content.js';
+import {addCourseMember, createCourse, setCourseStatus} from './courses.js';
+
+test('draft authoring, enrolled learner progress and cross-course restrictions', async t => {
+  const sql = new PGlite();
+  t.after(() => sql.close());
+  const client = { query: (statement, values) => values ? sql.query(statement, values) : sql.exec(statement), release() {} };
+  await migrate(client);
+  const db = {...client, connect: async () => client};
+  const tutor = {id:'test-tutor', role:'tutor'};
+  const admin = {id:'test-admin', role:'admin'};
+  const student = {id:'test-learner', role:'student'};
+  const other = {id:'test-learner-two', role:'student'};
+  const c = await createCourse(db, tutor, {title:'Test one',slug:'test-one'});
+  const another = await createCourse(db, tutor, {title:'Test two',slug:'test-two'});
+  const m = await addModule(db,tutor,c.id,{title:'First module'});
+  const body = {title:'Lesson one',instructions:'Practice task'};
+  await assert.rejects(addLesson(db,tutor,another.id,m.id,body), {status:404});
+  await assert.rejects(addModule(db,{...tutor,id:'unassigned'},c.id,{title:'First'}), {status:404});
+  const l = await addLesson(db,tutor,c.id,m.id,body);
+  await addCourseMember(db,admin,c.id,student.id,'student');
+  await assert.rejects(readOutline(db,student,c.id), {status:404});
+  await setCourseStatus(db,tutor,c.id,'published');
+  await assert.rejects(addModule(db,tutor,c.id,{title:'Published change'}), {status:409});
+  await assert.rejects(readOutline(db,other,c.id), {status:404});
+  await addCourseMember(db,admin,c.id,other.id,'student');
+  await completeLesson(db,student,c.id,l.id);
+  await completeLesson(db,student,c.id,l.id);
+  assert.ok((await readOutline(db,student,c.id)).modules[0].lessons[0].completedAt);
+  assert.equal((await readOutline(db,other,c.id)).modules[0].lessons[0].completedAt,null);
+  await sql.query("UPDATE academy.enrollments SET status='withdrawn' WHERE course_id=$1 AND user_id=$2",[c.id,student.id]);
+  await assert.rejects(completeLesson(db,student,c.id,l.id), {status:404});
+});

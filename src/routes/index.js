@@ -3,6 +3,7 @@ import { Router } from "express";
 
 // Existing feature mounts
 import authFeatureRoutes from "../features/auth/routes/index.js";
+import academyRoutes from "../features/academy/routes.js";
 import adminFeatureRoutes from "../features/admin/routes/index.js";
 import projectFeatureRoutes from "../features/projects/routes/index.js";
 import debugRoutes from "../features/debug/routes/index.js";
@@ -38,6 +39,7 @@ router.post("/aurel-contact", aurelContactHandler());
 
 // Auth
 router.use("/auth", authFeatureRoutes);
+router.use("/academy", academyRoutes);
 
 // Admin feature
 router.use("/admin", adminFeatureRoutes);
