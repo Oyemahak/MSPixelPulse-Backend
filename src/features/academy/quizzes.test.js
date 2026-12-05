@@ -15,7 +15,8 @@ const questionFormats = [
   { type: 'single_choice', options, answer: 'a' },
   { type: 'multiple_choice', options, answer: ['a', 'c'] },
   { type: 'true_false', answer: 'false' },
-  { type: 'image_choice', options: [{ ...options[0], icon: 'share' }, ...options.slice(1)], answer: 'a' },
+  { type: 'image_choice', options: [{ ...options[0], icon: 'share' }, { ...options[1], icon: 'folder' }, options[2]],
+    imageUrl: 'https://example.test/share.png', imageAlt: 'Example share controls', answer: 'a' },
   { type: 'order', options, answer: ['b','a','c'] },
   { type: 'matching', options, matches, answer: { a: 'x', b: 'y', c: 'z' } },
   { type: 'short_answer', answer: ['PDF', 'portable document format'] },
@@ -141,6 +142,11 @@ test('interactive homework grades privately, retains attempts and unlocks guided
   assert.equal(attempt.score, 95);
   assert.equal(attempt.totalPoints, 100);
   assert.equal(attempt.feedback[0].correctAnswerLabel, 'Practice');
+  assert.equal(attempt.feedback[0].submittedAnswerLabel, 'Review');
+  assert.equal(attempt.feedback[3].imageAlt, 'Example share controls');
+  assert.equal(attempt.feedback[3].correctIcon, 'share');
+  assert.equal(attempt.feedback[3].submittedIcon, 'share');
+  assert.equal(Object.hasOwn(attempt, 'questions'), false);
   assert.equal(attempt.feedback[6].correct, true);
   assert.equal((await request(learner, secondPath)).status, 200);
   assert.equal((await request(learner, submitPath, 'POST', firstAttempt)).data.attempt.id, attempt.id);
@@ -150,7 +156,12 @@ test('interactive homework grades privately, retains attempts and unlocks guided
   assert.deepEqual((await request(admin, quizPath)).data.attempts.map(({ studentId, score }) => [studentId, score]), [[learner.id, 95]]);
   assert.deepEqual((await request(learner, firstPath)).data.attempts, []);
 
+  // Keep the original attempt as an older stored shape without presentation-ready labels.
+  await client.query(`UPDATE academy.assignment_quiz_attempts
+    SET feedback=jsonb_set(feedback,'{0}',(feedback->0)-'prompt'-'points'-'correctAnswerLabel'-'submittedAnswerLabel'-'explanation')
+    WHERE attempt_id=$1`, [attempt.id]);
   const versionUpdate = [{ ...questions[0], prompt: 'Renamed question?', answer: 'b' }, ...questions.slice(1)];
+  versionUpdate[3] = { ...questions[3], imageUrl: 'https://example.test/new-controls.png', imageAlt: 'New example controls' };
   const { data: { quiz: versionTwo } } = await request(tutor, quizPath, 'PUT', { versionId: quiz.id, questions: versionUpdate });
   assert.equal(versionTwo.version, 2);
   assert.equal((await request(tutor, quizPath, 'PUT', { versionId: quiz.id, questions })).status, 409);
@@ -162,6 +173,12 @@ test('interactive homework grades privately, retains attempts and unlocks guided
   const { data: { attempts } } = await request(learner, quizPath);
   assert.deepEqual(attempts.map(({ versionId, feedback }) => [versionId, feedback[0].prompt]),
     [[versionTwo.id, 'Renamed question?'], [quiz.id, 'Question 1?']]);
+  assert.deepEqual(attempts.map(({ feedback }) => feedback[3].imageUrl),
+    ['https://example.test/new-controls.png', 'https://example.test/share.png']);
+  assert.equal(attempts[1].feedback[0].submittedAnswerLabel, 'Review');
+  assert.equal(attempts[1].feedback[0].correctAnswerLabel, 'Practice');
+  assert.equal(attempts[1].feedback[0].explanation, 'Explanation 1.');
+  assert.equal(attempts[1].feedback[0].correct, false);
   const duplicate = await request(tutor, `/courses/${course.id}/duplicate`, 'POST', {});
   const copiedList = await request(tutor, `/courses/${duplicate.data.course.id}/assignments`);
   assert.equal(copiedList.data.assignments.length, 2);

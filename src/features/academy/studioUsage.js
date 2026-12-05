@@ -1,7 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { AcademyError, transaction } from './database.js';
 import { academyModels, claudeConfigured, configuredModel, estimatedNanos, generateWithClaude } from './claude.js';
-import { quizDraftMessage, studioMessage, validatedQuizDraft, validateStudioResult } from './studioContent.js';
+import {
+  quizDraftMessage, studioBriefMessage, studioMessage, studioVisualMessage,
+  validatedQuizDraft, validatedStudioBrief, validatedStudioVisual, validateStudioResult,
+} from './studioContent.js';
 
 export function requireStaff(actor, adminOnly = false) {
   if (actor.role === 'admin' || (!adminOnly && actor.role === 'tutor')) return;
@@ -60,12 +63,19 @@ export async function studioUsage(db, actor) {
   return { ...totals, byStaff };
 }
 
+function generationMessage(input, model, kind) {
+  if (kind === 'quiz') return quizDraftMessage(input, model);
+  if (kind === 'brief') return studioBriefMessage(input, model);
+  if (kind === 'visual') return studioVisualMessage(input, model);
+  return studioMessage(input, model, kind === 'lesson-text');
+}
+
 async function reserve(db, actor, input, courseId, kind, key, reuse, provider) {
   return transaction(db, async (client) => {
     const settings = await studioSettings(client, true);
     const model = settings.model || (provider !== defaultProvider ? 'claude-haiku-5-5' : null);
     if (!settings.enabled || !provider.ready(model)) throw new AcademyError(503, 'Claude drafting is disabled or unavailable.');
-    const message = kind === 'quiz' ? quizDraftMessage(input, model) : studioMessage(input, model, kind === 'lesson-text');
+    const message = generationMessage(input, model, kind);
     const hash = createHash('sha256').update(JSON.stringify({ version: 1, message, courseId })).digest('hex');
     const { rows: [duplicate] } = await client.query(
       'SELECT id,status,result,source_hash FROM academy.ai_generations WHERE actor_id=$1 AND request_key=$2',
@@ -76,7 +86,8 @@ async function reserve(db, actor, input, courseId, kind, key, reuse, provider) {
     }
     const { rows: [previous] } = await client.query(
       `SELECT id,result,status FROM academy.ai_generations WHERE actor_id=$1 AND source_hash=$2
-       AND (status='reserved' OR ($3 AND status='succeeded')) AND created_at >= now()-interval '24 hours'
+       AND (status='reserved' OR ($3 AND status='succeeded' AND result->>'discardedAt' IS NULL))
+       AND created_at >= now()-interval '24 hours'
        ORDER BY (status='reserved') DESC,created_at DESC LIMIT 1`, [actor.id, hash, reuse]);
     if (previous?.status === 'reserved') throw new AcademyError(409, 'That draft is already being generated.');
     if (previous) return { id: previous.id, result: previous.result, cached: true };
@@ -125,6 +136,8 @@ export async function generateStudioDraft(db, actor, input, options = {}, provid
     if (!raw || packet.stop_reason === 'max_tokens' || !hasUsage) throw new Error('Incomplete draft');
     if (kind === 'lesson-text') result = { instructions: raw.slice(0, 20000) };
     else if (kind === 'quiz') result = validatedQuizDraft(JSON.parse(raw));
+    else if (kind === 'brief') result = validatedStudioBrief(JSON.parse(raw));
+    else if (kind === 'visual') result = validatedStudioVisual(JSON.parse(raw));
     else result = validateStudioResult(JSON.parse(raw), input.moduleCount);
     if (kind === 'studio' && result.modules.length !== input.moduleCount) throw new Error('Incomplete module list');
   } catch {
@@ -132,8 +145,12 @@ export async function generateStudioDraft(db, actor, input, options = {}, provid
     await db.query(`UPDATE academy.ai_generations SET status='uncertain',
       billed_nanos=coalesce($2,billed_nanos),input_tokens=$3,output_tokens=$4 WHERE id=$1`,
     [job.id, hasUsage ? estimatedNanos(job.model, inputTokens, outputTokens) : null, hasUsage ? inputTokens : 0, hasUsage ? outputTokens : 0]);
-    throw new AcademyError(422, kind === 'quiz' ? 'The quiz draft was incomplete. Try a narrower topic.' :
-      'The draft was incomplete. Try fewer modules or fewer materials at once.');
+    const message = {
+      quiz: 'The quiz draft was incomplete. Try a narrower topic.',
+      brief: 'Studio could not read the clarification. Add a little more detail and try again.',
+      visual: 'The visual draft was incomplete. Try a more specific diagram or walkthrough.',
+    }[kind];
+    throw new AcademyError(422, message || 'The draft was incomplete. Try fewer modules or fewer materials at once.');
   }
   await db.query(`UPDATE academy.ai_generations SET status='succeeded',billed_nanos=$2,
     input_tokens=$3,output_tokens=$4,result=$5 WHERE id=$1`,

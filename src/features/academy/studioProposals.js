@@ -180,8 +180,10 @@ export function registerStudioProposals(router, database, handle, savedGeneratio
     requireStaff(actor);
     const db = database();
     const { rows } = await db.query(
-      `SELECT id, course_id AS "courseId", result->>'title' AS title, created_at AS "createdAt"
-       FROM academy.ai_generations WHERE actor_id=$1 AND kind='studio' AND status='succeeded'
+      `SELECT id, course_id AS "courseId", kind,
+         coalesce(result->>'title', 'Quiz draft') AS title, created_at AS "createdAt"
+       FROM academy.ai_generations WHERE actor_id=$1 AND kind IN ('studio','visual','quiz') AND status='succeeded'
+       AND result->>'discardedAt' IS NULL
        AND (course_id IS NULL OR $2='admin' OR EXISTS (
          SELECT 1 FROM academy.courses c WHERE c.id=course_id AND (c.created_by=$1 OR EXISTS (
            SELECT 1 FROM academy.course_tutors t WHERE t.course_id=c.id AND t.user_id=$1))))
