@@ -9,18 +9,29 @@ Updated December 5, 2026. The Academy administration route is
   student in a course and assign a tutor. Admins and authorized tutors
   manage the course workspace. Students see published courses where
   they have an active enrollment.
-- Staff can add modules and edit lessons while a course stays published.
+- Staff can edit and reorder modules and lessons while a course stays published.
   Students can resume the course, mark lessons complete and see progress.
-- Staff can add PDFs, photos, MP4 video and supported audio up to 50 MB.
+- Staff can add PowerPoint, PDF, Word, photos, MP4 and supported audio files,
+  reorder them and replace managed files.
   Uploads go to the private Academy folder in Google Drive. Each download
   checks the signed-in user's course access.
-- Students can save and submit text assignments and revise when requested.
-  Tutors and admins can review, grade and write feedback.
-- Optional Claude drafting sends the staff-entered topic. It returns
-  editable text and requires an explicit save. Each staff account can
-  generate up to eight drafts per hour.
-- Digital Life Mastery is an initial private draft outline. The administrator
-  supplies lesson content, publishes the course and enrolls the student.
+- Students can save formatted homework and file attachments, submit work and
+  revise when requested. Tutors and admins can review, grade, give feedback,
+  and confirm practical work they observed.
+- The operations screens cover enrollment, tutoring schedules, verified
+  attendance, delivered hours, payment records, tutor questions, sample
+  certificates and completion certificates. Payments record a transaction
+  that has already occurred. Certificate issuance requires course completion
+  and an authorized signature.
+- Course Studio creates editable drafts under server-side model settings,
+  budget caps and a per-staff quota of eight requests an hour. It produces
+  editable PowerPoint and PDF files. A staff member reviews generated material
+  before saving it to the course. The lesson editor can request a single draft.
+- Digital Life Mastery has ten lessons, ten practical assignments, and one
+  editable PowerPoint and PDF per module. Teaching notes and revision scripts
+  use staff-only access. Enrollment is required to access the private lessons.
+- Admins create active student and tutor profiles and issue 24-hour one-use
+  password setup links. Portal accounts are stored independently of mailboxes.
 
 ## Hosting and storage
 
@@ -42,7 +53,9 @@ read and write. `supportsAllDrives` enables Workspace shared-drive file
 access. Switching the upload folder leaves older material records intact.
 
 Set `ANTHROPIC_API_KEY` and `ACADEMY_CLAUDE_MODEL` in the backend deployment
-to enable live drafting. Keep those values out of the frontend.
+to enable live drafting. Keep those values out of the frontend. The
+initial app caps are USD $1 per day and USD $10 per month. App usage and
+the provider credit balance are tracked independently.
 
 ## Verification
 
