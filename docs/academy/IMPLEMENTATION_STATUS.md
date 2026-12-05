@@ -67,3 +67,23 @@ The private Drive upload and download smoke check used a disposable file
 and cleaned it up. Frontend lint and the production build pass.
 
 See [ROADMAP.md](ROADMAP.md) for remaining work.
+
+## Student and tutoring refinements
+
+The student sidebar provides courses, learning, classes, homework, progress,
+payments, certificates and questions. Lesson materials open as authenticated
+PDF previews and editable source files stay staff-only. Configurable course
+progression is enforced by the API, including on assignments and material
+endpoints. Staff can grant an audited progression exception.
+
+Hourly sessions have an attendance-based amount and a manual Interac
+ledger. Recurring schedules use Toronto time and a rolling generation
+window. Staff can save an unconfirmed draft, activate it with a date and
+time, change one session, or manage upcoming sessions as a series.
+
+Studio has recent drafts and a review/approve workflow for selected course,
+module, lesson and assignment changes. Text replacements retain a prior
+version for restoration until another edit changes the source. Optional
+Calendar sync uses a separately authorized dedicated calendar.
+
+See the [owner guide](OWNER_GUIDE.md) for the live screens and setup steps.
