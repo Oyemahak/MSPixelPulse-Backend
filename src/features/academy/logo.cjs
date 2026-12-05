@@ -1,4 +1,14 @@
-const { readFileSync } = require('node:fs');
-const { join } = require('node:path');
-
-module.exports = readFileSync(join(__dirname, 'assets', 'mspixelpulse-mark.png'));
+// PNG derived from the agency mark, embedded so each Vercel function can export documents.
+module.exports = Buffer.from([
+  'iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAMAAADVRocKAAAAflBMVEUAAAD///////////////////////////////8AAAAA',
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+  'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKXXvsAAAAIHRSTlMA/ANrrTRQ0o8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAALdkre0A',
+  'AAIgSURBVHja7ZnbbsMgDIaT35ze/4kHBLBJUqkhZpMmfNWmmT8fwBhv25YsWbJkyT8UYLr6iYik2tl5iKjWmn0PyB9nqEfY',
+  'sxD0nYgKQX4v4p1ynFCiw2JUU3FRnyRYxVSAODiuBYqgFZ9eZ011og1HSfwhNteignM6nIjSQxj4A/V5lQiS7z3R7nilF4AX',
+  'yyat2SNsDZAf4XvrDa/0AnBdCFCeFkCuId587UUEiIgUQB9igJ/WmD0E1KLDHvSv0FEyRA15DKhF5x7gCh9tlwwAjqJzBzgM',
+  'xxH8fRyQU3EPyLZ3NWQMEOP0AZAJQRbAQcB1z/Lx5vc3AJKYyzKV0TE0BLDSQuo3WlQvat5mxwAQdbo7Jy8/DAIuhtbqcSgU',
+  '584w4BTqcojFx0FW2BeA82nPcUpYX76+AnT9SotT9oxqg/QScDr0S5XNjrTfXwJOm6q0dhCL6h0ANRW3S1bNg7tUqADQ1N+l',
+  'QgVAyd7bVBTCawC3WF0qKlcDwOW6S4WxZbUqAGQHxKmgTR/QpWIOQByWswCtJZ4IAM32YAEWYAEmADB/J3+8ZT4GxILvouBy',
+  'TxbNdX9PRnrfjo5a6HQGi5sNjQ5cAADoAUevIsyXHvD7I6zQNxIw/F1pKGW9cMLJ1khvXteMDnyp0huqpSvG6eJprPJYUISG',
+  '86091wzXrlF5MnssT2/Vze+cIMybj6eucZb5vzLe/4V/UCxZsmTJkj+SHwpBD6nLDuSJAAAAAElFTkSuQmCC',
+].join(''), 'base64');
