@@ -43,7 +43,7 @@ export async function readOutline(db, actor, courseId) {
       `SELECT m.id AS module_id, m.title AS module_title, m.description, m.description_html, m.estimated_minutes,
         l.id, l.title, l.instructions, l.instructions_html,
         p.completed_at,
-        (SELECT count(*)::int FROM academy.materials f WHERE f.lesson_id=l.id) AS material_count,
+        (SELECT count(*)::int FROM academy.materials f WHERE f.lesson_id=l.id AND f.archived_at IS NULL) AS material_count,
         (SELECT count(*)::int FROM academy.assignments a WHERE a.lesson_id=l.id AND a.course_id=m.course_id) AS assignment_count
         FROM academy.modules m LEFT JOIN academy.lessons l ON l.module_id = m.id
         LEFT JOIN academy.lesson_progress p ON p.lesson_id = l.id AND p.user_id = $2

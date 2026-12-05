@@ -33,7 +33,7 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
         driveFile = { name, parents: [parentId], mimeType, size, appProperties: { ...appProperties, mspixelpulseManaged: 'true' } };
         return { uploadUrl: 'https://drive.example.test/upload' };
       },
-      metadata: async (id) => id === 'uploaded-fixture' ? driveFile : { ...driveFile, parents: ['another-folder'] },
+      metadata: async (id) => ['uploaded-fixture','replacement-fixture'].includes(id) ? driveFile : { ...driveFile, parents: ['another-folder'] },
       download: async () => Readable.from(['fixture-body']),
     },
     generator: {
@@ -126,6 +126,24 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
   assert.equal((await request('student', 'GET', downloadPath)).data, 'fixture-body');
   assert.equal((await request('other-student', 'GET', downloadPath)).code, 404);
 
+  const replacement = await request('tutor','POST',materialsPath+'/upload',{
+    name:'better-notes.pdf',size:12,replaceId:material.data.id,
+  });
+  assert.equal(replacement.code,200);
+  const updated = await request('tutor','POST',materialsPath+'/complete',{
+    token:replacement.data.token,driveId:'replacement-fixture',
+  });
+  assert.equal(updated.code,201);
+  assert.deepEqual((await request('student','GET',materialsPath)).data.materials.map(({ id }) => id),[updated.data.id]);
+  assert.equal((await request('student','GET',downloadPath)).code,404);
+  assert.equal((await request('student','GET',materialsPath+'/archive')).code,403);
+  const archived = await request('tutor','GET',materialsPath+'/archive');
+  assert.deepEqual(archived.data.materials.map(({ id }) => id),[material.data.id]);
+  assert.equal((await request('student','POST',materialsPath+'/'+material.data.id+'/restore')).code,403);
+  assert.equal((await request('tutor','POST',materialsPath+'/'+material.data.id+'/restore')).code,204);
+  assert.equal((await request('student','GET',downloadPath)).code,200);
+  assert.equal((await request('student','GET',materialsPath+'/'+updated.data.id+'/download')).code,404);
+
   const assignmentPath = course + '/assignments';
   const assignmentFields = { title: 'Practice task', instructions: 'Describe what you learned.', maxMarks: 10 };
   assert.equal((await request('student', 'POST', assignmentPath, assignmentFields)).code, 403);
@@ -168,7 +186,7 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
   const { rows } = await sql.query('SELECT action,subject_user_id FROM academy.audit_events WHERE course_id = $1', [id]);
   assert.deepEqual(rows.map(r => r.action).sort(), [
     'assignment.graded', 'assignment.needs_revision', 'assignment.submitted', 'assignment.submitted',
-    'course.archived', 'course.created', 'course.published', 'lesson.created', 'lesson.updated', 'material.added', 'module.created',
+    'course.archived', 'course.created', 'course.published', 'lesson.created', 'lesson.updated', 'material.added', 'material.replaced', 'material.restored', 'module.created',
     'student.assigned', 'student.assigned', 'student.removed', 'tutor.assigned',
   ]);
   assert.deepEqual(rows.filter(row => row.action === 'student.assigned').map(row => row.subject_user_id).sort(),

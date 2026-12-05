@@ -48,7 +48,7 @@ async function currentMaterials(client, courseId, lessonId, lock) {
   // The join prevents a resolution for another course from entering the release.
   const { rows } = await client.query(`SELECT material.id,material.name,material.drive_file_id,material.mime_type,material.size_bytes
     FROM academy.curriculum_import_items item JOIN academy.materials material ON item.lesson_id=material.lesson_id
-    WHERE item.course_id=$1 AND item.lesson_id=$2 AND material.drive_file_id IS NOT NULL
+    WHERE item.course_id=$1 AND item.lesson_id=$2 AND material.drive_file_id IS NOT NULL AND material.archived_at IS NULL
       AND (material.mime_type=$3 OR (material.mime_type=$4 AND material.name ILIKE '%-slides.pdf'))
     ORDER BY material.id${lock ? ' FOR UPDATE OF material' : ''}`, [courseId,lessonId,pptx,pdf]);
   if (rows.filter(({ mime_type }) => mime_type === pptx).length !== 1 ||
