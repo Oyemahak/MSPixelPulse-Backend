@@ -71,7 +71,7 @@ test('interactive homework grades privately, retains attempts and unlocks guided
   app.use(express.json(), academyRouter({
     authenticate: (req, res, next) => {
       req.user = actors[req.get('x-fixture-actor')];
-      if (!req.user) return res.sendStatus(401);
+      if (!req.user) return res.status(401).json({ message: 'Unauthorized' });
       next();
     },
     database: () => db,
@@ -133,6 +133,23 @@ test('interactive homework grades privately, retains attempts and unlocks guided
   assert.equal(quiz.questions.length, 10);
   assert.ok(quiz.questions.every((question) => !Object.hasOwn(question, 'answer') && !Object.hasOwn(question, 'explanation')));
   assert.deepEqual((await request(tutor, quizPath)).data.quiz.questions[1].answer, ['a', 'c']);
+  const checkPath = `${quizPath}/check`;
+  const checkInput = { versionId: quiz.id, questionId: 'q4', answer: 'b' };
+  const checked = await request(learner, checkPath, 'POST', checkInput);
+  assert.equal(checked.status, 200);
+  assert.deepEqual(checked.data, { feedback: {
+    questionId: 'q4', prompt: 'Question 4?', points: 10, earnedPoints: 0, correct: false,
+    correctAnswer: 'a', correctAnswerLabel: 'Practice', submittedAnswerLabel: 'Review',
+    explanation: 'Explanation 4.', correctIcon: 'share',
+  } });
+  const multiple = await request(learner, checkPath, 'POST', { ...checkInput, questionId: 'q2', answer: ['c', 'a'] });
+  assert.equal(multiple.data.feedback.correct, true);
+  assert.equal((await request(learner, checkPath, 'POST', { ...checkInput, answer: 'absent' })).status, 400);
+  assert.equal((await request(learner, checkPath, 'POST', { ...checkInput, questionId: 'unknown' })).status, 404);
+  assert.equal((await request(tutor, checkPath, 'POST', checkInput)).status, 403);
+  assert.equal((await request({ id: 'unauthenticated' }, checkPath, 'POST', checkInput)).status, 401);
+  assert.equal((await request(learner, `${secondPath}/check`, 'POST', checkInput)).status, 403);
+  assert.deepEqual((await request(learner, quizPath)).data.attempts, []);
   const invalid = { versionId: quiz.id, idempotencyKey: randomUUID(), answers: { ...answers, q6: { a: 'x', b: 'y', c: 'x' } } };
   assert.equal((await request(learner, submitPath, 'POST', invalid)).status, 400);
   const firstAttempt = { versionId: quiz.id, idempotencyKey: randomUUID(), answers: { ...answers, q1: 'b' } };
@@ -164,6 +181,7 @@ test('interactive homework grades privately, retains attempts and unlocks guided
   versionUpdate[3] = { ...questions[3], imageUrl: 'https://example.test/new-controls.png', imageAlt: 'New example controls' };
   const { data: { quiz: versionTwo } } = await request(tutor, quizPath, 'PUT', { versionId: quiz.id, questions: versionUpdate });
   assert.equal(versionTwo.version, 2);
+  assert.equal((await request(learner, checkPath, 'POST', checkInput)).status, 409);
   assert.equal((await request(tutor, quizPath, 'PUT', { versionId: quiz.id, questions })).status, 409);
   assert.equal((await request(learner, submitPath, 'POST', { ...firstAttempt, idempotencyKey: randomUUID() })).status, 409);
   assert.equal((await request(learner, submitPath, 'POST', firstAttempt)).data.attempt.id, attempt.id);

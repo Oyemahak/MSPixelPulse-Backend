@@ -46,8 +46,11 @@ choice, ordered steps, matching or a short answer. Add an explanation for
 each answer. Choose **Draft with Claude** for a proposal you can review and
 edit before publishing. Manual entry remains available.
 
-Students open **My Homework** to submit. Each review card shows the selected
-answer, correct answer, points and explanation. **Continue learning** opens
+Students see the correct answer and explanation as soon as they pick one option.
+For questions with several selections, ordered steps, matched pairs, or a written
+answer, students select **Check answer**. **Submit quiz** records their final score.
+Each review card shows the selected answer, correct answer, points and explanation.
+**Continue learning** opens
 the next available lesson. A submitted quiz opens the next
 lesson in assignment progression mode. Existing work remains under
 submission history. If a student needs access ahead of the sequence, open

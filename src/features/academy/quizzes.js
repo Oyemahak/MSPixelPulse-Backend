@@ -1,5 +1,5 @@
 import { AcademyError } from './database.js';
-import { answerLabel, gradeQuiz, studentQuizQuestions, validateQuizQuestions } from './quizQuestions.js';
+import { answerLabel, gradeQuiz, gradeQuizQuestion, studentQuizQuestions, validateQuizQuestions } from './quizQuestions.js';
 
 const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const attemptColumns = `a.id, a.attempt AS "attemptNumber", a.student_id AS "studentId", a.score,
@@ -55,6 +55,22 @@ export async function viewQuiz(client, actor, assignmentId) {
     quiz: student ? { ...quiz, questions: studentQuizQuestions(quiz.questions) } : quiz,
     attempts: rows.map(attemptResult),
   };
+}
+
+export async function checkQuizAnswer(client, assignmentId, input) {
+  const { versionId, questionId, answer } = input ?? {};
+  if (typeof versionId !== 'string' || !uuidPattern.test(versionId) || typeof questionId !== 'string') {
+    throw new AcademyError(400, 'Open the quiz again before checking your answer.');
+  }
+  const quiz = await currentQuiz(client, assignmentId);
+  if (!quiz) throw new AcademyError(404, 'This quiz is not available.');
+  if (quiz.id !== versionId) throw new AcademyError(409, 'This quiz was updated. Reopen it to see the latest version.');
+  const index = quiz.questions.findIndex(({ id }) => id === questionId);
+  if (index < 0) throw new AcademyError(404, 'Question not found.');
+  const question = quiz.questions[index];
+  const feedback = gradeQuizQuestion(question, answer, index);
+  const correctIcon = question.type === 'image_choice' ? question.options.find(({ id }) => id === feedback.correctAnswer)?.icon : undefined;
+  return { feedback: { ...feedback, correctIcon } };
 }
 
 export async function publishQuiz(client, actor, courseId, assignmentId, input) {

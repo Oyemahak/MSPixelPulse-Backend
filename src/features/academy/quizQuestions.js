@@ -99,25 +99,29 @@ export function answerLabel(question, response) {
   return [response].flat().map((id) => labels.get(id)).join(question.type === 'order' ? ' → ' : ', ');
 }
 
+export function gradeQuizQuestion(question, response, index) {
+  if (!validAnswer(question, response)) throw new AcademyError(400, `Check your answer for question ${index + 1}.`);
+  const correct = correctResponse(question, response);
+  return {
+    questionId: question.id,
+    prompt: question.prompt,
+    points: question.points,
+    earnedPoints: correct ? question.points : 0,
+    correct,
+    correctAnswer: question.answer,
+    correctAnswerLabel: answerLabel(question, question.answer),
+    submittedAnswerLabel: answerLabel(question, response),
+    explanation: question.explanation,
+  };
+}
+
 export function gradeQuiz(questions, answers) {
   if (!plainObject(answers) || Object.keys(answers).length !== questions.length) {
     throw new AcademyError(400, 'Answer all 10 questions before submitting.');
   }
   const feedback = questions.map((question, index) => {
     const response = Object.hasOwn(answers, question.id) ? answers[question.id] : null;
-    if (!validAnswer(question, response)) throw new AcademyError(400, `Check your answer for question ${index + 1}.`);
-    const correct = correctResponse(question, response);
-    return {
-      questionId: question.id,
-      prompt: question.prompt,
-      points: question.points,
-      earnedPoints: correct ? question.points : 0,
-      correct,
-      correctAnswer: question.answer,
-      correctAnswerLabel: answerLabel(question, question.answer),
-      submittedAnswerLabel: answerLabel(question, response),
-      explanation: question.explanation,
-    };
+    return gradeQuizQuestion(question, response, index);
   });
   return { score: feedback.reduce((sum, item) => sum + item.earnedPoints, 0), feedback };
 }
