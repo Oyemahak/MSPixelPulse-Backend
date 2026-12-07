@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { accountAccessState } from '../../lib/accountPolicy.js';
 import { brandedEmail, mailerStatus, sendMail } from '../../lib/mailer.js';
 import { AcademyError, transaction } from './database.js';
-import { createCertificatePdf } from './certificatePdf.js';
+import { createCertificatePdf, digitalLifeTutor } from './certificatePdf.js';
 
 const site = 'https://mspixelpulse.com';
 const due = "status='pending' AND next_attempt_at<=now() AND (leased_until IS NULL OR leased_until<now())";
@@ -79,11 +79,12 @@ function certificateEmail(certificate, email, suggestions) {
     idempotencyKey: 'academy-certificate/' + certificate.id };
 }
 
-async function readOrIssue(db, job, student) {
+async function readOrIssue(db, job, student, users) {
   return transaction(db, async (client) => {
     const values = [job.course_id, job.student_id];
     // Course and enrollment lock order matches manual certificate issuance.
-    const { rows: [course] } = await client.query(`SELECT c.title,c.certificate_enabled,c.status,e.status AS enrollment_status
+    const { rows: [course] } = await client.query(`SELECT c.title,c.slug,c.certificate_enabled,c.status,
+      e.status AS enrollment_status,e.assigned_tutor_id
       FROM academy.courses c JOIN academy.enrollments e ON e.course_id=c.id
       WHERE c.id=$1 AND e.user_id=$2 FOR UPDATE OF c,e`, values);
     if (!course?.certificate_enabled || course.status !== 'published' || !['active','completed'].includes(course.enrollment_status)) return null;
@@ -96,7 +97,7 @@ async function readOrIssue(db, job, student) {
     if (previous) return null; // Keep existing and revoked certificates under their original issuing workflow.
 
     const { rows: [completion] } = await client.query(`SELECT (greatest(q.last_submission,remaining.last_completion)
-      AT TIME ZONE 'America/Toronto')::date::text AS finished,
+      AT TIME ZONE 'America/Toronto')::date::text AS finished,q.total_quizzes,
       coalesce((SELECT sum(a.actual_minutes)::int FROM academy.session_attendees a JOIN academy.sessions s ON s.id=a.session_id
         WHERE a.course_id=$1 AND a.student_id=$2 AND a.attendance='present' AND s.state<>'cancelled'),0) AS delivered
       FROM academy.enrollments e ${metrics}
@@ -107,7 +108,10 @@ async function readOrIssue(db, job, student) {
     const id = randomUUID();
     const code = randomBytes(16).toString('hex');
     const number = 'MSPA-' + id.slice(0, 13).replace('-', '').toUpperCase();
-    const info = { recipientName: student.name, courseTitle: course.title, tutorName: 'MSPixelPulse Academy',
+    const assigned = course.assigned_tutor_id ? await users.findById(course.assigned_tutor_id, { fresh: true }) : null;
+    const assignedName = ['admin','tutor'].includes(assigned?.role) && typeof assigned.name === 'string' ? assigned.name.trim() : '';
+    const tutorName = assignedName || (course.slug === 'digital-life-mastery' ? digitalLifeTutor : 'MSPixelPulse Academy');
+    const info = { recipientName: student.name, courseTitle: course.title, tutorName, quizCount: completion.total_quizzes,
       completedMinutes: completion.delivered, completedAt: completion.finished, number, completionMethod: 'quiz',
       verificationUrl: site + '/academy/verify?code=' + code };
     const pdf = await createCertificatePdf(info, signature);
@@ -151,7 +155,7 @@ export function certificateDelivery(users, mail = sendMail) {
     try {
       const student = await users.findById(studentId, { fresh: true });
       if (student?.role !== 'student' || !accountAccessState(student).allowed) return await finish('cancelled');
-      const certificate = await readOrIssue(db, job, student);
+      const certificate = await readOrIssue(db, job, student, users);
       if (!certificate) return await finish('cancelled');
       const email = typeof student.email === 'string' ? student.email.trim() : '';
       if (!emailConfigured()) return await finish('pending');

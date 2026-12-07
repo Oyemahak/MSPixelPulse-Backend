@@ -7,13 +7,27 @@ const agencyMark = [
   'M1126 222V861H1048V359L865 465L843 456L784 420L1126 222Z',
 ];
 
-const paper = rgb(.989, .980, .956);
-const ink = rgb(.095, .15, .13);
-const evergreen = rgb(.075, .33, .24);
-const accent = rgb(.61, .46, .21);
-const rule = rgb(.78, .76, .67);
-const muted = rgb(.31, .39, .35);
+const width = 792;
+const height = 612;
+const ink = rgb(.086, .153, .22);
+const evergreen = rgb(.059, .318, .278);
+const accent = rgb(.612, .439, .173);
+const rule = rgb(.847, .886, .863);
+const muted = rgb(.384, .427, .463);
+const reviewFill = rgb(.948, .952, .956);
 const white = rgb(1, 1, 1);
+const black = rgb(0, 0, 0);
+
+export const digitalLifeTutor = 'Mahak Patel';
+
+export const sampleCertificate = Object.freeze({
+  recipientName: 'Student Name',
+  courseTitle: 'Digital Life Mastery',
+  tutorName: digitalLifeTutor,
+  completedMinutes: 0,
+  number: 'MSPA-XXXXXX',
+  sample: true,
+});
 
 function fittedSize(font, text, requested, maxWidth) {
   return Math.min(requested, requested * maxWidth / font.widthOfTextAtSize(text, requested));
@@ -25,91 +39,119 @@ function torontoDate(value) {
   }).format(new Date(String(value).slice(0, 10) + 'T12:00:00Z'));
 }
 
-export const sampleCertificate = Object.freeze({
-  recipientName: 'Jordan Ellis',
-  courseTitle: 'Digital Life Mastery',
-  tutorName: 'Academy tutor',
-  completedMinutes: 1200,
-  completedAt: '2026-11-18',
-  number: 'MSPA-SAMPLE',
-  verificationUrl: 'https://mspixelpulse.com/academy/verify',
-  sample: true,
-});
+function titleLines(title, font, size, maxWidth) {
+  const words = title.split(/\s+/);
+  if (font.widthOfTextAtSize(title, size) <= maxWidth || words.length < 2) return [title];
+  let cut = 1;
+  let smallestWidth = Infinity;
+  for (let index = 1; index < words.length; index += 1) {
+    const longLine = Math.max(font.widthOfTextAtSize(words.slice(0, index).join(' '), size),
+      font.widthOfTextAtSize(words.slice(index).join(' '), size));
+    if (longLine < smallestWidth) {
+      smallestWidth = longLine;
+      cut = index;
+    }
+  }
+  return [words.slice(0, cut).join(' '), words.slice(cut).join(' ')];
+}
+
+function completionSummary(certificate) {
+  if (certificate.sample) return 'Completion details appear once the course is finished.';
+  const parts = [];
+  if (certificate.completionMethod === 'quiz') {
+    const count = certificate.quizCount;
+    parts.push(count > 0 ? `${count} course ${count === 1 ? 'quiz' : 'quizzes'} submitted` : 'All course quizzes submitted');
+  }
+  if (certificate.completedMinutes > 0) {
+    const hours = new Intl.NumberFormat('en-CA', { maximumFractionDigits: 2 }).format(certificate.completedMinutes / 60);
+    parts.push(`${hours} recorded training ${certificate.completedMinutes === 60 ? 'hour' : 'hours'}`);
+  }
+  return parts.join('  /  ');
+}
+
+function drawVerificationQr(page, url, x, y, size) {
+  const qr = QRCode.create(url, { errorCorrectionLevel: 'M' }).modules;
+  const square = size / (qr.size + 8);
+  page.drawRectangle({ x, y, width: size, height: size, color: white });
+  for (let row = 0; row < qr.size; row += 1) {
+    for (let column = 0; column < qr.size; column += 1) {
+      if (qr.get(row, column)) {
+        page.drawRectangle({ x: x + (column + 4) * square, y: y + (qr.size - row + 3) * square,
+          width: square, height: square, color: black });
+      }
+    }
+  }
+}
 
 export async function createCertificatePdf(certificate, template) {
   const document = await PDFDocument.create();
-  document.setTitle('MSPixelPulse Academy Certificate of Completion');
+  document.setTitle(certificate.sample ? 'Sample Certificate | MSPixelPulse Academy' : 'Certificate of Completion | MSPixelPulse Academy');
   document.setAuthor('MSPixelPulse Academy');
-  const page = document.addPage([792, 612]);
+  document.setSubject(certificate.courseTitle);
+  const page = document.addPage([width, height]);
   const serif = await document.embedFont(StandardFonts.TimesRoman);
   const italic = await document.embedFont(StandardFonts.TimesRomanItalic);
   const sans = await document.embedFont(StandardFonts.Helvetica);
   const bold = await document.embedFont(StandardFonts.HelveticaBold);
-  const show = (text, x, y, size, font, color = ink, maxWidth = 632) => {
-    const fitted = fittedSize(font, text, size, maxWidth);
-    page.drawText(text, { x, y, size: fitted, font, color });
+  const show = (value, x, y, size, font, color = ink, maxWidth = 620) => {
+    if (!value) return;
+    page.drawText(value, { x, y, size: fittedSize(font, value, size, maxWidth), font, color });
   };
-  const center = (text, y, size, font, color = ink, maxWidth = 632) => {
-    const fitted = fittedSize(font, text, size, maxWidth);
-    show(text, (792 - font.widthOfTextAtSize(text, fitted)) / 2, y, fitted, font, color);
+  const center = (value, y, size, font, color = ink, maxWidth = 620) => {
+    const fitted = fittedSize(font, value, size, maxWidth);
+    show(value, (width - font.widthOfTextAtSize(value, fitted)) / 2, y, fitted, font, color);
   };
-  const line = (x, y, width, color = rule) =>
-    page.drawLine({ start: { x, y }, end: { x: x + width, y }, thickness: .7, color });
+  const line = (x, y, length, color = rule, thickness = .7) =>
+    page.drawLine({ start: { x, y }, end: { x: x + length, y }, thickness, color });
+  const field = (label, value, x, y, { placeholder = false, maxWidth = 224 } = {}) => {
+    show(label, x, y, 9, bold, evergreen);
+    show(value, x, y - 20, 14, sans, placeholder ? muted : ink, maxWidth);
+  };
+  const placeholder = Boolean(certificate.sample);
 
-  page.drawRectangle({ x: 0, y: 0, width: 792, height: 612, color: paper });
-  page.drawRectangle({ x: 28, y: 28, width: 736, height: 556, borderWidth: 1, borderColor: evergreen });
-  page.drawRectangle({ x: 38, y: 38, width: 716, height: 536, borderWidth: .4, borderColor: rule });
-  page.drawCircle({ x: 396, y: 516, size: 27, color: evergreen });
+  page.drawRectangle({ x: 28, y: 28, width: 736, height: 556, borderWidth: .9, borderColor: evergreen });
+  page.drawRectangle({ x: 36, y: 36, width: 720, height: 540, borderWidth: .55, borderColor: rule });
+  line(58, 575.8, 76, accent, 2.1);
+  page.drawCircle({ x: 77, y: 538, size: 19, color: evergreen });
   for (const path of agencyMark) {
-    page.drawSvgPath(path, { x: 375.06, y: 532.54, scale: .03, color: white });
+    page.drawSvgPath(path, { x: 58.15, y: 552.9, scale: .027, color: white });
   }
-  center('MSPixelPulse Academy', 467, 14, bold, evergreen);
-  center('Certificate of Completion', 420, 39, serif);
-  line(371, 401, 50, accent);
-  center('This certificate is awarded to', 370, 15, italic, muted);
-  center(certificate.recipientName, 320, 47, serif, evergreen, 636);
-  center('For successfully completing', 282, 14, italic, muted);
-  center(certificate.courseTitle, 245, 25, bold, ink, 620);
-  const duration = new Intl.NumberFormat('en-CA', { maximumFractionDigits: 2 }).format(certificate.completedMinutes / 60);
-  const qualifier = certificate.completionMethod === 'quiz' ? 'All course quizzes submitted' : duration + ' training hours';
-  center(`${qualifier}  |  Completed ${torontoDate(certificate.completedAt)}`, 214, 12, sans, muted);
-  line(68, 189, 656);
+  show('MSPixelPulse Academy', 106, 535, 15, bold, evergreen);
+  if (placeholder) {
+    page.drawRectangle({ x: 595, y: 524, width: 139, height: 27, color: reviewFill, borderColor: rule, borderWidth: .6 });
+    show('SAMPLE / REVIEW MODE', 608, 534, 9.4, bold, muted);
+  }
+  line(58, 502, 676);
 
+  center('Certificate of Completion', 443, 42, serif);
+  center('This certificate is awarded to', 406, 15, italic, muted);
+  center(certificate.recipientName, 350, 49, serif, placeholder ? muted : evergreen);
+  line(357, 332, 78, accent, 1.2);
+  center('For successfully completing', 301, 14, italic, muted);
+  const courseLines = titleLines(certificate.courseTitle, bold, 25, 616);
+  const courseSize = Math.min(...courseLines.map((value) => fittedSize(bold, value, 25, 616)));
+  courseLines.forEach((value, index) => center(value, courseLines.length === 1 ? 262 : 270 - 28 * index, courseSize, bold));
+  center(completionSummary(certificate), 210, 11.7, sans, muted);
+  line(58, 187, 676);
+
+  field('TUTOR', certificate.tutorName, 58, 162);
+  field('COMPLETION DATE', placeholder ? 'DD Month YYYY' : torontoDate(certificate.completedAt), 328, 162, { placeholder });
+  field('CERTIFICATE ID', certificate.number, 58, 110, { placeholder });
+  field('ISSUED BY', template?.signerName || 'MSPixelPulse Academy', 328, 110,
+    { maxWidth: template?.signaturePng ? 182 : 224 });
+  if (template?.signerTitle) show(template.signerTitle, 328, 76, 9, sans, muted, 182);
   if (template?.signaturePng) {
     const signature = await document.embedPng(template.signaturePng);
-    const scale = Math.min(170 / signature.width, 44 / signature.height);
-    page.drawImage(signature, { x: 78, y: 130, width: signature.width * scale, height: signature.height * scale });
-  } else {
-    show(certificate.completionMethod === 'quiz' ? 'Issued digitally' : 'Signature has not been applied', 80, 147, 11, italic, muted);
+    const scale = Math.min(104 / signature.width, 26 / signature.height);
+    page.drawImage(signature, { x: 515, y: 84, width: signature.width * scale, height: signature.height * scale });
   }
-  line(80, 124, 180);
-  show(template?.signerName || (certificate.completionMethod === 'quiz' ? 'MSPixelPulse Academy' : 'Authorized signatory'), 80, 108, 12, bold, ink, 185);
-  if (template?.signerName) show(template.signerTitle, 80, 92, 10, sans, muted, 185);
-  show(`Tutor: ${certificate.tutorName}`, 288, 118, 12, sans, ink, 265);
-  show(`Certificate: ${certificate.number}`, 288, 99, 11, sans, muted, 265);
-  if (certificate.sample) show('REVIEW MODE  |  SAMPLE ONLY', 288, 79, 9, bold, evergreen, 265);
-
-  if (certificate.sample) return Buffer.from(await document.save());
-
-  const qr = QRCode.create(certificate.verificationUrl, { errorCorrectionLevel: 'M' }).modules;
-  const square = 80 / (qr.size + 8);
-  const markX = 620;
-  const markY = 88;
-  page.drawRectangle({ x: markX, y: markY, width: 80, height: 80, color: white });
-  for (let row = 0; row < qr.size; row += 1) {
-    for (let column = 0; column < qr.size; column += 1) {
-      if (qr.get(row, column)) {
-        page.drawRectangle({
-          x: markX + (column + 4) * square,
-          y: markY + (qr.size - row + 3) * square,
-          width: square,
-          height: square,
-          color: ink,
-        });
-      }
-    }
+  if (!placeholder) {
+    drawVerificationQr(page, certificate.verificationUrl, 653, 89, 78);
+    show('Scan to verify', 666, 76, 9, sans, muted);
   }
-  show('Scan to verify', 620, 75, 9, sans, muted, 88);
-  center(certificate.verificationUrl.replace(/^https:\/\//, ''), 58, 8, sans, muted, 610);
+  line(58, 67, 676);
+  const footer = placeholder ? 'Review copy only. An official certificate is issued after course completion.' :
+    `Verify online: ${certificate.verificationUrl.replace(/^https:\/\//, '')}`;
+  center(footer, 48, 8.8, sans, muted, 666);
   return Buffer.from(await document.save());
 }

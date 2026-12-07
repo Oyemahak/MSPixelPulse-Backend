@@ -10,6 +10,7 @@ import { publicCertificateRouter } from './operations.js';
 import { addCourseMember, createCourse, setCourseStatus } from './courses.js';
 import { addLesson, addModule } from './content.js';
 import { createAssignment } from './assignments.js';
+import { updateEnrollment } from './operationsData.js';
 
 test('quiz course issues one real certificate after every quiz and sends the private PDF only to its learner', async (t) => {
   const engine = new PGlite();
@@ -21,7 +22,8 @@ test('quiz course issues one real certificate after every quiz and sends the pri
   const learner = { id: 'student', role: 'student', name: 'Ari & Ellis', email: 'student@example.test',
     status: 'active', accountStatus: 'active' };
   const outsider = { ...learner, id: 'outsider', email: 'outsider@example.test' };
-  const actors = { admin, student: learner, outsider };
+  const tutor = { id: 'assigned-tutor', role: 'admin', name: 'Mahak Patel', status: 'active', accountStatus: 'active' };
+  const actors = { admin, student: learner, outsider, [tutor.id]: tutor };
   const users = { findById: async (id) => actors[id] };
   const storedEmails = [];
   const app = express();
@@ -55,6 +57,8 @@ test('quiz course issues one real certificate after every quiz and sends the pri
   const privateCourse = await course('A private course', 'assigned-private');
   await course('Unassigned public course', 'unassigned-public', 'public');
   for (const item of [main,suggestion,privateCourse]) await addCourseMember(db, admin, item.id, learner.id, 'student');
+  await addCourseMember(db, admin, main.id, tutor.id, 'tutor');
+  await updateEnrollment(db, users, admin, main.id, learner.id, { tutorId: tutor.id });
   await client.query("UPDATE academy.courses SET progression_mode='assignment' WHERE id=$1",[main.id]);
 
   const module = await addModule(db, admin, main.id, { title: 'Learn with quizzes' });
@@ -74,7 +78,10 @@ test('quiz course issues one real certificate after every quiz and sends the pri
   const sample = await request(learner,'/operations/certificate-sample');
   assert.equal(sample.status,200);
   assert.equal(sample.headers.get('Content-Disposition'),'inline');
-  assert.equal((await PDFDocument.load(await sample.arrayBuffer())).getPageCount(),1);
+  const sampleDocument = await PDFDocument.load(await sample.arrayBuffer());
+  assert.equal(sampleDocument.getPageCount(),1);
+  assert.deepEqual(sampleDocument.getPage(0).getSize(), { width: 792, height: 612 });
+  assert.match(sampleDocument.getTitle(), /Sample Certificate/);
 
   async function progress() {
     const response = await request(learner,'/operations/certificate-progress');
@@ -131,6 +138,7 @@ test('quiz course issues one real certificate after every quiz and sends the pri
   assert.equal(certificates.length,1);
   assert.equal(certificates[0].id,issued.certificateId);
   assert.equal(certificates[0].completion_method,'quiz');
+  assert.equal(certificates[0].tutor_name,tutor.name);
   assert.equal(certificates[0].email_delivery_status,'sent');
   assert.equal(certificates[0].completed_minutes,0);
   assert.equal((await request(outsider,'/operations/certificates/'+issued.certificateId+'/preview')).status,404);
