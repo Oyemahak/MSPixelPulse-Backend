@@ -5,7 +5,7 @@ import { requireLesson } from './content.js';
 import { AcademyError, transaction } from './database.js';
 import { requireCourse } from './courses.js';
 import { requireLessonProgression, studentProgression } from './progression.js';
-import { publishQuiz, submitQuiz, viewQuiz } from './quizzes.js';
+import { checkQuizAnswer, publishQuiz, submitQuiz, viewQuiz } from './quizzes.js';
 import { queueEarnedCertificate } from './certificateDelivery.js';
 
 const hasQuiz = 'EXISTS (SELECT 1 FROM academy.assignment_quiz_versions q WHERE q.assignment_id=a.id) AS "hasQuiz"';
@@ -216,6 +216,18 @@ export function registerAssignments(router, database, handle, drive = academyDri
       return publishQuiz(client, actor, courseId, item.id, req.body);
     });
     res.json({ quiz });
+  }));
+  router.post(quizPath + '/check', handle(async (req, res) => {
+    const [db, actor, courseId] = args(req);
+    if (actor.role !== 'student') throw new AcademyError(403, 'Student access required.');
+    const result = await transaction(db, async (client) => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+      const course = await requireCourse(client, actor, courseId);
+      const item = await assignment(client, courseId, req.params.assignmentId);
+      await requireLessonProgression(client, actor, course, item.lesson_id);
+      return checkQuizAnswer(client, item.id, req.body);
+    });
+    res.set('Cache-Control', 'no-store').json(result);
   }));
   router.post(quizPath + '/attempts', handle(async (req, res) => {
     const [db, actor, courseId] = args(req);
