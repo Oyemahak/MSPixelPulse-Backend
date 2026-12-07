@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
-import { PDFDocument } from 'pdf-lib';
+import { PDFDict, PDFDocument, PDFName, PDFString } from 'pdf-lib';
 import { migrate } from '../../../scripts/academy/migrate.mjs';
 import { academyRouter } from './routes.js';
 import { publicCertificateRouter } from './operations.js';
@@ -11,6 +11,15 @@ import { addCourseMember, createCourse, setCourseStatus } from './courses.js';
 import { addLesson, addModule } from './content.js';
 import { createAssignment } from './assignments.js';
 import { updateEnrollment } from './operationsData.js';
+
+function assertPrintCertificate(document) {
+  assert.equal(document.getPageCount(),1);
+  const page = document.getPage(0);
+  assert.deepEqual(page.getSize(), { width: 792, height: 612 });
+  const links = page.node.Annots().asArray().map((ref) =>
+    document.context.lookup(ref, PDFDict).lookup(PDFName.of('A'), PDFDict).lookup(PDFName.of('URI'), PDFString).decodeText());
+  assert.deepEqual(links, ['https://mspixelpulse.com', 'mailto:ceo@mspixelpulse.com']);
+}
 
 test('quiz course issues one real certificate after every quiz and sends the private PDF only to its learner', async (t) => {
   const engine = new PGlite();
@@ -79,8 +88,7 @@ test('quiz course issues one real certificate after every quiz and sends the pri
   assert.equal(sample.status,200);
   assert.equal(sample.headers.get('Content-Disposition'),'inline');
   const sampleDocument = await PDFDocument.load(await sample.arrayBuffer());
-  assert.equal(sampleDocument.getPageCount(),1);
-  assert.deepEqual(sampleDocument.getPage(0).getSize(), { width: 792, height: 612 });
+  assertPrintCertificate(sampleDocument);
   assert.match(sampleDocument.getTitle(), /Sample Certificate/);
 
   async function progress() {
@@ -133,7 +141,7 @@ test('quiz course issues one real certificate after every quiz and sends the pri
   assert.match(message.text,new RegExp(suggestion.id));
   assert.doesNotMatch(message.text,/private course|Unassigned public/i);
   const pdf = Buffer.from(message.attachments[0].content,'base64');
-  assert.equal((await PDFDocument.load(pdf)).getPageCount(),1);
+  assertPrintCertificate(await PDFDocument.load(pdf));
   const certificates = await (await request(learner,'/operations/certificates')).json();
   assert.equal(certificates.length,1);
   assert.equal(certificates[0].id,issued.certificateId);

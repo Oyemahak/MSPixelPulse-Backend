@@ -1,4 +1,4 @@
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { PDFDocument, PDFString, StandardFonts, rgb } from 'pdf-lib';
 import QRCode from 'qrcode';
 
 // The two paths are the MSPixelPulse monogram in the agency frontend's public/logo.svg.
@@ -17,6 +17,8 @@ const muted = rgb(.384, .427, .463);
 const reviewFill = rgb(.948, .952, .956);
 const white = rgb(1, 1, 1);
 const black = rgb(0, 0, 0);
+const website = 'mspixelpulse.com';
+const contactEmail = 'ceo@mspixelpulse.com';
 
 export const digitalLifeTutor = 'Mahak Patel';
 
@@ -103,6 +105,15 @@ export async function createCertificatePdf(certificate, template) {
   };
   const line = (x, y, length, color = rule, thickness = .7) =>
     page.drawLine({ start: { x, y }, end: { x: x + length, y }, thickness, color });
+  const link = (label, url, x, y, size) => {
+    const labelWidth = sans.widthOfTextAtSize(label, size);
+    show(label, x, y, size, sans, evergreen);
+    const annotation = document.context.obj({
+      Type: 'Annot', Subtype: 'Link', Rect: [x, y - 2, x + labelWidth, y + size], Border: [0, 0, 0],
+      Contents: PDFString.of(label), A: { S: 'URI', URI: PDFString.of(url) },
+    });
+    page.node.addAnnot(document.context.register(annotation));
+  };
   const field = (label, value, x, y, { placeholder = false, maxWidth = 224 } = {}) => {
     show(label, x, y, 9, bold, evergreen);
     show(value, x, y - 20, 14, sans, placeholder ? muted : ink, maxWidth);
@@ -152,6 +163,12 @@ export async function createCertificatePdf(certificate, template) {
   line(58, 67, 676);
   const footer = placeholder ? 'Review copy only. An official certificate is issued after course completion.' :
     `Verify online: ${certificate.verificationUrl.replace(/^https:\/\//, '')}`;
-  center(footer, 48, 8.8, sans, muted, 666);
+  center(footer, 54, 8.8, sans, muted, 666);
+  const contactSize = 9.5;
+  const separator = '   |   ';
+  const contactStart = (width - sans.widthOfTextAtSize(website + separator + contactEmail, contactSize)) / 2;
+  link(website, 'https://' + website, contactStart, 41, contactSize);
+  show(separator, contactStart + sans.widthOfTextAtSize(website, contactSize), 41, contactSize, sans, muted);
+  link(contactEmail, 'mailto:' + contactEmail, contactStart + sans.widthOfTextAtSize(website + separator, contactSize), 41, contactSize);
   return Buffer.from(await document.save());
 }
