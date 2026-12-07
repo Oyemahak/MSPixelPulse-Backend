@@ -25,13 +25,15 @@ an image with optional annotations. Use the block controls to move, copy or
 remove an item. Save blocks to update the lesson. Practice checkboxes and
 steps do not affect grades or progression.
 
-Keep the editable PowerPoint and a matching PDF rendered from its actual
-slides in the lesson's private materials. Use the suffix `-slides.pdf` for
-the rendered file. Students see the single **Presentation** viewer with
-slide controls, swipe and expanded viewing. The editable file remains
-staff-only. Certificate PDF downloads remain available.
+Open **Edit course** from the searchable **Course library** to add sections,
+edit lessons, and open **Course members**. Use **New student profile** there
+to create a student before enrolling them.
 
-Choose **Manage** on a file to replace or archive it. Open **File archive**
+Use the eye beside a presentation to open its slides inside the lesson.
+When you upload or replace a PowerPoint, choose **Add slide preview** and
+attach a PDF exported from that deck. The editable file stays private.
+
+Use the file actions menu to replace or archive a file. Open **File archive**
 to restore a prior version. When a replacement is active, restoring an older
 version moves the current one to the archive.
 
@@ -107,9 +109,16 @@ record, **Mark unpaid** reverses the recorded transfers with an audit reason.
 Students can see their own session dates, recorded transfers, and balance
 under **My Payments**.
 
-Save the authorized signature PNG under **Settings**. In **Certificates**,
-choose a qualifying enrollment and use **Check and issue**. Attendance and
-the configured course requirements determine eligibility.
+For certificate-enabled quiz courses, students can see a sample in **My
+Certificates** from the start. The Academy issues a certificate after the
+student submits all quizzes and completes any lessons without a quiz.
+The completion email includes the PDF and up to three other published courses
+the student is already enrolled in, if you enable recommendations in those
+courses' settings. Monitor email delivery under **Certificates**.
+
+To add a signature to future certificates, save an authorized PNG under
+**Settings**. For courses without quizzes, use **Check and issue** and follow
+the course's requirements.
 
 ## Optional Google Calendar connection
 

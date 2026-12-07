@@ -40,7 +40,7 @@ export function mailerStatus() {
   };
 }
 
-async function sendWithResend({ to, subject, html, text, replyTo, headers, idempotencyKey }) {
+async function sendWithResend({ to, subject, html, text, replyTo, headers, idempotencyKey, attachments }) {
   const apiKey = String(process.env.RESEND_API_KEY || "").trim();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), EMAIL_TIMEOUT_MS);
@@ -60,6 +60,7 @@ async function sendWithResend({ to, subject, html, text, replyTo, headers, idemp
         html,
         text,
         ...(replyTo ? { reply_to: replyTo } : {}),
+        ...(attachments?.length ? { attachments } : {}),
         ...(headers && Object.keys(headers).length ? { headers } : {}),
       }),
       signal: controller.signal,
@@ -85,13 +86,13 @@ async function sendWithResend({ to, subject, html, text, replyTo, headers, idemp
   }
 }
 
-export async function sendMail({ to, subject, html, text, replyTo, headers, idempotencyKey }) {
+export async function sendMail({ to, subject, html, text, replyTo, headers, idempotencyKey, attachments }) {
   if (!String(process.env.RESEND_API_KEY || "").trim()) {
     const error = new Error("Email delivery is not configured");
     error.code = "RESEND_NOT_CONFIGURED";
     throw error;
   }
-  return sendWithResend({ to, subject, html, text, replyTo, headers, idempotencyKey });
+  return sendWithResend({ to, subject, html, text, replyTo, headers, idempotencyKey, attachments });
 }
 
 function renderRows(rows) {
@@ -105,7 +106,7 @@ function renderRows(rows) {
     .join("");
 }
 
-export function brandedEmail({ eyebrow, heading, intro, rows = [], button, footer }) {
+export function brandedEmail({ eyebrow, heading, intro, rows = [], button, footer, links }) {
   const textRows = rows
     .filter((row) => row?.value !== undefined && row?.value !== null && row.value !== "")
     .map((row) => `${row.label}: ${row.value}`)
@@ -114,6 +115,13 @@ export function brandedEmail({ eyebrow, heading, intro, rows = [], button, foote
     <p style="margin:24px 0 0">
       <a href="${escapeHtml(button.url)}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:10px">${escapeHtml(button.label)}</a>
     </p>` : "";
+
+  const linksHtml = links?.items?.length ? `
+    <h2 style="margin:24px 0 8px;color:#0f172a;font-size:16px">${escapeHtml(links.heading)}</h2>
+    <ul style="margin:0;padding-left:20px;line-height:1.6">${links.items.map(({ label,url }) =>
+      `<li><a href="${escapeHtml(url)}" style="color:#1d4ed8">${escapeHtml(label)}</a></li>`).join("")}</ul>` : "";
+  const linkLines = links?.items?.length ? [links.heading, ...links.items.map(({ label,url }) =>
+    `${label}: ${url}`)].join("\n") : "";
 
   return {
     html: `<!doctype html>
@@ -127,11 +135,12 @@ export function brandedEmail({ eyebrow, heading, intro, rows = [], button, foote
             ${intro ? `<p style="margin:0 0 18px;color:#334155;line-height:1.65">${escapeHtml(intro)}</p>` : ""}
             ${rows.length ? `<table role="presentation" style="width:100%;border-collapse:collapse;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px">${renderRows(rows)}</table>` : ""}
             ${buttonHtml}
+            ${linksHtml}
             <p style="margin:24px 0 0;color:#64748b;font-size:12px;line-height:1.6">${escapeHtml(footer || "MSPixelPulse · Toronto, Ontario · info@mspixelpulse.com")}</p>
           </div>
         </div>
       </body></html>`,
-    text: [eyebrow, heading, intro, textRows, button?.url ? `${button.label}: ${button.url}` : "", footer]
+    text: [eyebrow, heading, intro, textRows, button?.url ? `${button.label}: ${button.url}` : "", linkLines, footer]
       .filter(Boolean)
       .join("\n\n"),
   };

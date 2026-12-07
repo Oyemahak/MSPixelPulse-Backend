@@ -6,6 +6,7 @@ import { AcademyError, transaction } from './database.js';
 import { requireCourse } from './courses.js';
 import { requireLessonProgression, studentProgression } from './progression.js';
 import { publishQuiz, submitQuiz, viewQuiz } from './quizzes.js';
+import { queueEarnedCertificate } from './certificateDelivery.js';
 
 const hasQuiz = 'EXISTS (SELECT 1 FROM academy.assignment_quiz_versions q WHERE q.assignment_id=a.id) AS "hasQuiz"';
 
@@ -182,7 +183,7 @@ async function allowStudentUpload(db, actor, courseId, assignmentId, lock = fals
   if (current && current.status !== 'needs_revision') throw new AcademyError(409, 'This work has already been submitted.');
 }
 
-export function registerAssignments(router, database, handle, drive = academyDriveStorage) {
+export function registerAssignments(router, database, handle, drive = academyDriveStorage, delivery) {
   const base = '/courses/:courseId/assignments';
   const args = req => [database(), req.academyActor, req.params.courseId];
   router.get(base, handle(async (req, res) => res.json({ assignments: await listAssignments(...args(req)) })));
@@ -224,8 +225,19 @@ export function registerAssignments(router, database, handle, drive = academyDri
       const course = await requireCourse(client, actor, courseId, { lock: true });
       const item = await assignment(client, courseId, assignmentId);
       await requireLessonProgression(client, actor, course, item.lesson_id);
-      return submitQuiz(client, actor, courseId, item.id, req.body);
+      const attempt = await submitQuiz(client, actor, courseId, item.id, req.body);
+      if (item.lesson_id && course.progressionMode === 'assignment') {
+        await client.query(`INSERT INTO academy.lesson_progress(lesson_id,user_id)
+          SELECT $2,$3 WHERE NOT EXISTS (
+            SELECT 1 FROM academy.assignments a WHERE a.course_id=$1 AND a.lesson_id=$2 AND NOT EXISTS (
+              SELECT 1 FROM academy.assignment_quiz_attempts q WHERE q.assignment_id=a.id AND q.student_id=$3
+            )
+          ) ON CONFLICT DO NOTHING`, [courseId, item.lesson_id, actor.id]);
+      }
+      await queueEarnedCertificate(client, course, actor.id);
+      return attempt;
     });
+    await delivery.start(db, courseId, actor.id);
     res.status(201).json(result);
   }));
   router.post(itemPath + '/files/upload', handle(async (req,res) => {

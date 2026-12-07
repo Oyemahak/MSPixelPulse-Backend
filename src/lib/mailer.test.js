@@ -22,6 +22,7 @@ test("Resend is preferred and receives the complete notification payload", async
   const previousFrom = process.env.RESEND_FROM_EMAIL;
   const originalFetch = globalThis.fetch;
   let request;
+  const attachments = [{ filename: "certificate.pdf", content: "JVBERg==", content_type: "application/pdf" }];
 
   process.env.RESEND_API_KEY = "test-resend-key";
   process.env.RESEND_FROM_EMAIL = "MSPixelPulse <info@mspixelpulse.com>";
@@ -42,6 +43,8 @@ test("Resend is preferred and receives the complete notification payload", async
       html: "<p>Notification body</p>",
       text: "Notification body",
       replyTo: "visitor@example.com",
+      idempotencyKey: "academy/certificate-test",
+      attachments,
     });
     const payload = JSON.parse(request.options.body);
 
@@ -50,6 +53,8 @@ test("Resend is preferred and receives the complete notification payload", async
     assert.deepEqual(payload.to, [PUBLIC_BUSINESS_EMAIL, SECONDARY_NOTIFICATION_EMAIL]);
     assert.equal(payload.from, "MSPixelPulse <info@mspixelpulse.com>");
     assert.equal(payload.reply_to, "visitor@example.com");
+    assert.equal(request.options.headers["Idempotency-Key"], "academy/certificate-test");
+    assert.deepEqual(payload.attachments, attachments);
     assert.equal(result.id, "email_test_123");
   } finally {
     globalThis.fetch = originalFetch;
