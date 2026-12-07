@@ -120,6 +120,8 @@ The landscape Letter PDF lists the tutor, completion date, certificate ID,
 and verification QR code. It includes quiz submissions and recorded training
 hours when available. The sample uses grey placeholders with a review label.
 Digital Life Mastery names Mahak Patel as tutor for the current enrollment.
+The sample and newly issued certificates include the Academy logo and footer
+links for mspixelpulse.com and ceo@mspixelpulse.com.
 
 To add a signature to future certificates, save an authorized PNG under
 **Settings**. For courses without quizzes, use **Check and issue** and follow
