@@ -4,7 +4,7 @@ export const progressionModes = ['free', 'lesson', 'assignment', 'module'];
 
 const lockMessage = {
   lesson: 'Mark the current lesson complete to open the next one.',
-  assignment: 'Finish your homework to open the next lesson.',
+  assignment: 'Finish the current lesson and submit its quiz to open the next one.',
   module: 'Finish the previous module to open this lesson.',
 };
 

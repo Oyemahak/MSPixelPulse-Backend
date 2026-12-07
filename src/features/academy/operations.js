@@ -4,6 +4,7 @@ import { AcademyError, academyDatabase, transaction } from './database.js';
 import { requireCourse } from './courses.js';
 import { requireLesson } from './content.js';
 import { createCertificatePdf, sampleCertificate } from './certificatePdf.js';
+import { certificateProgress } from './certificateDelivery.js';
 import { sessionPayments, updateSessionPayment } from './sessionPayments.js';
 import { changeRecurrence, createRecurrence, listRecurrences, refreshRecurringClasses } from './recurrences.js';
 import { calendarStatus, syncCalendarSession } from './academyCalendar.js';
@@ -12,7 +13,7 @@ import {
   recordPayment, requireAdmin, requireEnrollment, saveTutorProfile, sessions, updateEnrollment, uuid, voidPayment,
 } from './operationsData.js';
 
-const publicCertificateFields = 'number,course_title,completed_minutes,completed_at,revoked_at';
+const publicCertificateFields = 'number,course_title,completed_minutes,completed_at,revoked_at,completion_method';
 
 export function publicCertificateRouter(database = academyDatabase) {
   const router = Router();
@@ -56,8 +57,9 @@ async function overview(db, users, actor) {
 
 async function certificates(db, actor) {
   const { rows } = await db.query(
-    `SELECT id,recipient_name,tutor_name,issued_at,course_id,${publicCertificateFields} FROM academy.certificates
-     WHERE ${actor.role === 'admin' ? 'TRUE' : 'student_id=$1 AND revoked_at IS NULL'} ORDER BY issued_at DESC`,
+    `SELECT id,recipient_name,tutor_name,issued_at,course_id,${publicCertificateFields},
+       (SELECT d.status FROM academy.certificate_deliveries d WHERE d.certificate_id=c.id) AS email_delivery_status
+     FROM academy.certificates c WHERE ${actor.role === 'admin' ? 'TRUE' : 'student_id=$1 AND revoked_at IS NULL'} ORDER BY issued_at DESC`,
     actor.role === 'admin' ? [] : [actor.id]);
   return rows;
 }
@@ -95,8 +97,12 @@ async function issueCertificate(db, users, actor, body) {
     const enrollment = await requireEnrollment(client, courseId, studentId, { lock: true });
     if (!course.certificateEnabled) throw new AcademyError(409, 'Certificates are disabled for this course.');
     if (enrollment.status === 'withdrawn') throw new AcademyError(409, 'The enrollment has ended.');
+    const { rows: [prior] } = await client.query(
+      'SELECT id FROM academy.certificates WHERE course_id=$1 AND student_id=$2 ORDER BY issued_at DESC LIMIT 1', [courseId, studentId]);
     const { rows: [requirements] } = await client.query(`SELECT
       coalesce(e.planned_minutes,c.estimated_minutes) AS planned,
+      EXISTS(SELECT 1 FROM academy.assignments a WHERE a.course_id=$1 AND EXISTS (
+        SELECT 1 FROM academy.assignment_quiz_versions q WHERE q.assignment_id=a.id)) AS has_quizzes,
       coalesce((SELECT sum(a.actual_minutes)::int FROM academy.session_attendees a JOIN academy.sessions s ON s.id=a.session_id
       WHERE a.course_id=$1 AND a.student_id=$2 AND a.attendance='present' AND s.state<>'cancelled'),0) AS delivered,
       (SELECT count(*)::int FROM academy.lessons l JOIN academy.modules m ON m.id=l.module_id WHERE m.course_id=$1) AS lessons,
@@ -106,6 +112,9 @@ async function issueCertificate(db, users, actor, body) {
         SELECT 1 FROM academy.assignment_attempts p WHERE p.assignment_id=a.id AND p.student_id=$2 AND p.status IN ('graded','completed'))) AS work_missing,
       (SELECT max(a.confirmed_at)::date::text FROM academy.session_attendees a WHERE a.course_id=$1 AND a.student_id=$2 AND a.attendance='present') AS finished
       FROM academy.enrollments e JOIN academy.courses c ON c.id=e.course_id WHERE e.course_id=$1 AND e.user_id=$2`, [courseId,studentId]);
+    if (requirements.has_quizzes && !prior) {
+      throw new AcademyError(409, 'This course issues its first certificate automatically after the student finishes.');
+    }
     if (!requirements.planned || requirements.delivered < requirements.planned || requirements.lessons < 1 ||
       (course.requireAllLessons && requirements.lessons_missing) || (course.requireAllAssignments && requirements.work_missing) || !requirements.finished) {
       throw new AcademyError(409, 'Record the required training hours, lesson progress and practical work before issuing a certificate.');
@@ -119,8 +128,6 @@ async function issueCertificate(db, users, actor, body) {
     const certificate = { recipientName: student.name, courseTitle: course.title, tutorName: tutor?.name || 'MSPixelPulse Academy',
       completedMinutes: requirements.delivered, completedAt: requirements.finished, number,
       verificationUrl: 'https://mspixelpulse.com/academy/verify?code=' + code };
-    const { rows: [prior] } = await client.query(
-      'SELECT id FROM academy.certificates WHERE course_id=$1 AND student_id=$2 ORDER BY issued_at DESC LIMIT 1', [courseId, studentId]);
     const bytes = await createCertificatePdf(certificate, {
       signerName: template.signer_name, signerTitle: template.signer_title, signaturePng: template.signature_png,
     }).catch(() => { throw new AcademyError(422, 'The certificate contains text the PDF font cannot print.'); });
@@ -133,7 +140,7 @@ async function issueCertificate(db, users, actor, body) {
   });
 }
 
-export function registerOperations(router, database, handle, users) {
+export function registerOperations(router, database, handle, users, delivery) {
   const read = (path, fn) => router.get('/operations' + path, handle(async (req, res) => {
     res.json(await fn(database(), req.academyActor, req));
   }));
@@ -209,6 +216,10 @@ export function registerOperations(router, database, handle, users) {
   write('post', '/payments', (db, actor, req) => recordPayment(db, actor, req.body), 201);
   write('patch', '/payments/:id/void', (db, actor, req) => voidPayment(db, actor, req.params.id, req.body));
   read('/certificates', certificates);
+  read('/certificate-progress', async (db, actor) => {
+    if (actor.role === 'student') await delivery.retryStudent(db, actor.id);
+    return certificateProgress(db, actor);
+  });
   write('post', '/certificates', (db, actor, req) => issueCertificate(db, users, actor, req.body), 201);
   write('patch', '/certificates/:id/revoke', (db, actor, req) => {
     requireAdmin(actor);
@@ -224,10 +235,11 @@ export function registerOperations(router, database, handle, users) {
   });
   write('put', '/certificate-template', (db, actor, req) => saveTemplate(db, actor, req.body));
   router.get('/operations/certificate-sample', handle(async (req, res) => {
-    requireAdmin(req.academyActor);
-    res.attachment('Academy-sample-certificate.pdf').send(await createCertificatePdf(sampleCertificate));
+    const actor = req.academyActor;
+    if (!['student','admin'].includes(actor.role)) throw new AcademyError(403, 'Certificate access required.');
+    res.type('application/pdf').set('Content-Disposition','inline').send(await createCertificatePdf(sampleCertificate));
   }));
-  router.get('/operations/certificates/:id/download', handle(async (req, res) => {
+  for (const mode of ['preview','download']) router.get('/operations/certificates/:id/' + mode, handle(async (req, res) => {
     const actor = req.academyActor;
     const id = uuid(req.params.id, 'Certificate');
     const staff = actor.role === 'admin';
@@ -235,7 +247,7 @@ export function registerOperations(router, database, handle, users) {
       'SELECT number,pdf FROM academy.certificates WHERE id=$1' + (staff ? '' : ' AND student_id=$2 AND revoked_at IS NULL'),
       staff ? [id] : [id, actor.id]);
     if (!certificate) throw new AcademyError(404, 'Certificate not found.');
-    res.attachment(certificate.number + '.pdf').send(certificate.pdf);
+    res.type('application/pdf').set('Content-Disposition', mode === 'download' ? 'attachment' : 'inline').send(Buffer.from(certificate.pdf));
   }));
   router.get('/courses/:courseId/lessons/:lessonId/teaching-notes', handle(async (req, res) => {
     const db = database();

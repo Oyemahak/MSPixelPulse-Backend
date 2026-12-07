@@ -1,3 +1,4 @@
+import { queueEarnedCertificate } from './certificateDelivery.js';
 import { Router } from 'express';
 import { AcademyError, transaction } from './database.js';
 import { requireCourse } from './courses.js';
@@ -175,6 +176,7 @@ export async function completeLesson(db, actor, courseId, lessonId) {
     const state = await requireLessonProgression(client, actor, course, lessonId);
     if (state && !state.canComplete) throw new AcademyError(409, 'Submit your homework before marking this lesson complete.');
     await client.query('INSERT INTO academy.lesson_progress(lesson_id,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING', [lessonId, actor.id]);
+    await queueEarnedCertificate(client, course, actor.id);
   });
 }
 
@@ -218,7 +220,7 @@ async function listProgressionStudents(db, users, actor, courseId) {
   return students;
 }
 
-export function contentRouter({database, handle, users}) {
+export function contentRouter({database, handle, users, delivery}) {
   const router = Router();
   router.get('/courses/:courseId/outline', handle(async (req,res) => {
     res.json(await readOutline(database(), req.academyActor, req.params.courseId));
@@ -244,7 +246,9 @@ export function contentRouter({database, handle, users}) {
     res.json(await updateLesson(database(), req.academyActor, req.params.courseId, req.params.lessonId, req.body));
   }));
   router.put('/courses/:courseId/lessons/:lessonId/completion', handle(async (req,res) => {
-    await completeLesson(database(), req.academyActor, req.params.courseId, req.params.lessonId);
+    const db = database();
+    await completeLesson(db, req.academyActor, req.params.courseId, req.params.lessonId);
+    await delivery.start(db, req.params.courseId, req.academyActor.id);
     res.status(204).end();
   }));
   router.get('/courses/:courseId/progression/students', handle(async (req, res) => {

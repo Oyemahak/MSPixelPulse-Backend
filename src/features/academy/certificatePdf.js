@@ -71,7 +71,8 @@ export async function createCertificatePdf(certificate, template) {
   center('For successfully completing', 282, 14, italic, muted);
   center(certificate.courseTitle, 245, 25, bold, ink, 620);
   const duration = new Intl.NumberFormat('en-CA', { maximumFractionDigits: 2 }).format(certificate.completedMinutes / 60);
-  center(`${duration} training hours  |  Completed ${torontoDate(certificate.completedAt)}`, 214, 12, sans, muted);
+  const qualifier = certificate.completionMethod === 'quiz' ? 'All course quizzes submitted' : duration + ' training hours';
+  center(`${qualifier}  |  Completed ${torontoDate(certificate.completedAt)}`, 214, 12, sans, muted);
   line(68, 189, 656);
 
   if (template?.signaturePng) {
@@ -79,14 +80,16 @@ export async function createCertificatePdf(certificate, template) {
     const scale = Math.min(170 / signature.width, 44 / signature.height);
     page.drawImage(signature, { x: 78, y: 130, width: signature.width * scale, height: signature.height * scale });
   } else {
-    show('Signature has not been applied', 80, 147, 11, italic, muted);
+    show(certificate.completionMethod === 'quiz' ? 'Issued digitally' : 'Signature has not been applied', 80, 147, 11, italic, muted);
   }
   line(80, 124, 180);
-  show(template?.signerName || 'Authorized signatory', 80, 108, 12, bold, ink, 185);
+  show(template?.signerName || (certificate.completionMethod === 'quiz' ? 'MSPixelPulse Academy' : 'Authorized signatory'), 80, 108, 12, bold, ink, 185);
   if (template?.signerName) show(template.signerTitle, 80, 92, 10, sans, muted, 185);
   show(`Tutor: ${certificate.tutorName}`, 288, 118, 12, sans, ink, 265);
   show(`Certificate: ${certificate.number}`, 288, 99, 11, sans, muted, 265);
-  if (certificate.sample) show('SAMPLE  |  FOR DESIGN REVIEW', 288, 79, 9, bold, evergreen, 265);
+  if (certificate.sample) show('REVIEW MODE  |  SAMPLE ONLY', 288, 79, 9, bold, evergreen, 265);
+
+  if (certificate.sample) return Buffer.from(await document.save());
 
   const qr = QRCode.create(certificate.verificationUrl, { errorCorrectionLevel: 'M' }).modules;
   const square = 80 / (qr.size + 8);
@@ -106,7 +109,7 @@ export async function createCertificatePdf(certificate, template) {
       }
     }
   }
-  show(certificate.sample ? 'Certificate verification' : 'Scan to verify', 620, 75, 9, sans, muted, 88);
+  show('Scan to verify', 620, 75, 9, sans, muted, 88);
   center(certificate.verificationUrl.replace(/^https:\/\//, ''), 58, 8, sans, muted, 610);
   return Buffer.from(await document.save());
 }

@@ -46,10 +46,13 @@ async function uploadFile(file, courseId, parentId) {
 
 async function currentMaterials(client, courseId, lessonId, lock) {
   // The join prevents a resolution for another course from entering the release.
-  const { rows } = await client.query(`SELECT material.id,material.name,material.drive_file_id,material.mime_type,material.size_bytes
+  const { rows } = await client.query(`SELECT material.id,material.name,material.drive_file_id,material.mime_type,material.size_bytes,material.presentation_id
     FROM academy.curriculum_import_items item JOIN academy.materials material ON item.lesson_id=material.lesson_id
     WHERE item.course_id=$1 AND item.lesson_id=$2 AND material.drive_file_id IS NOT NULL AND material.archived_at IS NULL
-      AND (material.mime_type=$3 OR (material.mime_type=$4 AND material.name ILIKE '%-slides.pdf'))
+      AND (material.mime_type=$3 OR (material.mime_type=$4 AND (
+        (material.presentation_id IS NULL AND material.name ILIKE '%-slides.pdf')
+        OR EXISTS (SELECT 1 FROM academy.materials deck WHERE deck.id=material.presentation_id AND deck.archived_at IS NULL)
+      )))
     ORDER BY material.id${lock ? ' FOR UPDATE OF material' : ''}`, [courseId,lessonId,pptx,pdf]);
   if (rows.filter(({ mime_type }) => mime_type === pptx).length !== 1 ||
       rows.filter(({ mime_type }) => mime_type === pdf).length > 1) {
@@ -103,14 +106,16 @@ try {
   }
   await writeFile(backupPath, JSON.stringify({ courseId:course.id, release }, null, 2), { mode:0o600, flag:'wx' });
   for (const { lessonId, previous, files } of release) {
+    const sourceId = previous.find(({ mime_type }) => mime_type === pptx).id;
     for (const { name, size, driveId, mimeType } of files) {
       const old = previous.find(({ mime_type }) => mime_type === mimeType);
+      const presentationId = mimeType === pdf ? sourceId : null;
       if (old) {
-        await client.query('UPDATE academy.materials SET name=$2,drive_file_id=$3,size_bytes=$4 WHERE id=$1',
-          [old.id,name,driveId,size]);
+        await client.query('UPDATE academy.materials SET name=$2,drive_file_id=$3,size_bytes=$4,presentation_id=$5 WHERE id=$1',
+          [old.id,name,driveId,size,presentationId]);
       } else {
-        await client.query(`INSERT INTO academy.materials(id,lesson_id,drive_file_id,name,mime_type,size_bytes,uploaded_by)
-          VALUES($1,$2,$3,$4,$5,$6,$7)`, [randomUUID(),lessonId,driveId,name,mimeType,size,actor]);
+        await client.query(`INSERT INTO academy.materials(id,lesson_id,drive_file_id,name,mime_type,size_bytes,uploaded_by,presentation_id)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [randomUUID(),lessonId,driveId,name,mimeType,size,actor,presentationId]);
       }
     }
   }

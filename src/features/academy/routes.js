@@ -9,13 +9,15 @@ import { contentRouter } from './content.js';
 import { registerMaterials } from './materials.js';
 import { registerLessonBlocks } from './lessonBlocks.js';
 import { registerOperations } from './operations.js';
+import { certificateDelivery } from './certificateDelivery.js';
 import { registerGeneration } from './generation.js';
 import { addCourseMember, createCourse, duplicateCourse, listCourses, removeCourseMember, setCourseStatus, updateCourse } from './courses.js';
 
 const handle = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-export function academyRouter({ authenticate = requirePortalAuth, users = usersRepository, database = academyDatabase, drive, generator } = {}) {
+export function academyRouter({ authenticate = requirePortalAuth, users = usersRepository, database = academyDatabase, drive, generator, certificateMailer } = {}) {
   const router = Router();
+  const delivery = certificateDelivery(users, certificateMailer);
   router.use((_req, res, next) => {
     res.set('Cache-Control', 'private, no-store');
     next();
@@ -74,12 +76,12 @@ export function academyRouter({ authenticate = requirePortalAuth, users = usersR
     }));
   }
 
-  router.use(contentRouter({ database, handle, users }));
-  registerAssignments(router, database, handle, drive);
+  router.use(contentRouter({ database, handle, users, delivery }));
+  registerAssignments(router, database, handle, drive, delivery);
   registerMaterials(router, database, handle, drive);
   registerLessonBlocks(router, database, handle);
   registerGeneration(router, database, handle, generator);
-  registerOperations(router, database, handle, users);
+  registerOperations(router, database, handle, users, delivery);
 
   router.use((error, _req, res, next) => {
     if (res.headersSent) return next(error);
