@@ -4,7 +4,7 @@ import { academyDriveStorage, initiateAcademyUpload, confirmAcademyUpload } from
 import { requireLesson } from './content.js';
 import { AcademyError, transaction } from './database.js';
 import { requireCourse } from './courses.js';
-import { requireLessonProgression, studentProgression } from './progression.js';
+import { completeSubmittedLesson, requireLessonProgression, studentProgression } from './progression.js';
 import { checkQuizAnswer, publishQuiz, submitQuiz, viewQuiz } from './quizzes.js';
 import { queueEarnedCertificate } from './certificateDelivery.js';
 
@@ -70,13 +70,16 @@ export function createAssignment(db, actor, courseId, input) {
     const instructions = academyRichField(input, 'instructions', 12000);
     const lessonId = input?.lessonId ?? null;
     if (lessonId) await requireLesson(client, courseId, lessonId);
-    if (!input.quiz) throw new AcademyError(400, 'New homework needs a 10-question quiz worth 100 points.');
+    const maxMarks = input.quiz ? 100 : input.maxMarks;
+    if (!Number.isInteger(maxMarks) || maxMarks < 1 || maxMarks > 10000) {
+      throw new AcademyError(400, 'Enter the maximum marks for this practice assignment.');
+    }
     const { rows: [saved] } = await client.query(`INSERT INTO academy.assignments
-      (course_id,title,instructions,instructions_html,max_marks,lesson_id) VALUES ($1,$2,$3,$4,100,$5) RETURNING id,title,lesson_id`,
-      [courseId, title, instructions.text, instructions.html, lessonId]);
-    await publishQuiz(client, actor, courseId, saved.id, input.quiz);
+      (course_id,title,instructions,instructions_html,max_marks,lesson_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,title,lesson_id,max_marks`,
+      [courseId, title, instructions.text, instructions.html, maxMarks, lessonId]);
+    if (input.quiz) await publishQuiz(client, actor, courseId, saved.id, input.quiz);
     await audit(client, actor, courseId, 'assignment.created');
-    return { ...saved, hasQuiz: true };
+    return { ...saved, hasQuiz: Boolean(input.quiz) };
   });
 }
 
@@ -84,20 +87,20 @@ function audit(client, actor, courseId, action) {
   return client.query('INSERT INTO academy.audit_events(actor_id,course_id,action) VALUES($1,$2,$3)', [actor.id, courseId, action]);
 }
 
-export function viewAssignment(db, actor, courseId, assignmentId) {
+export function viewAssignment(db, actor, courseId, assignmentId, filterStudent) {
   return transaction(db, async client => {
     const course = await requireCourse(client, actor, courseId);
     const item = await assignment(client, courseId, assignmentId);
     await requireLessonProgression(client,actor,course,item.lesson_id);
     const student = actor.role === 'student';
-    const tutor = actor.role === 'tutor';
-    const restriction = student ? ' AND student_id=$2' : tutor ? ` AND EXISTS (
+    const attemptsScope = [assignmentId, student ? actor.id : filterStudent || null, actor.role === 'tutor' ? actor.id : null];
+    const restriction = ` AND ($2::text IS NULL OR item.student_id=$2) AND ($3::text IS NULL OR EXISTS (
       SELECT 1 FROM academy.enrollments e WHERE e.course_id=item.course_id AND e.user_id=item.student_id
-      AND (e.assigned_tutor_id IS NULL OR e.assigned_tutor_id=$2))` : '';
+      AND (e.assigned_tutor_id IS NULL OR e.assigned_tutor_id=$3)))`;
     const { rows: attempts } = await client.query(
       'SELECT id,student_id,attempt,answer,answer_html,status,score,feedback,feedback_html,submitted_at,reviewed_at FROM academy.assignment_attempts item WHERE assignment_id=$1' +
       ' AND NOT EXISTS (SELECT 1 FROM academy.assignment_quiz_attempts q WHERE q.attempt_id=item.id)' +
-      restriction + ' ORDER BY submitted_at DESC,id', student || tutor ? [assignmentId, actor.id] : [assignmentId]);
+      restriction + ' ORDER BY submitted_at DESC,id', attemptsScope);
 
     let draft = null;
     if (student) {
@@ -107,7 +110,7 @@ export function viewAssignment(db, actor, courseId, assignmentId) {
     const { rows: files } = await client.query(
       'SELECT id,name,mime_type,attempt_id FROM academy.assignment_files item WHERE assignment_id=$1' +
       restriction + (student ? '' : ' AND attempt_id IS NOT NULL') + ' ORDER BY created_at,id',
-      student || tutor ? [assignmentId, actor.id] : [assignmentId]);
+      attemptsScope);
     return { assignment: item, attempts, draft, files };
   });
 }
@@ -142,6 +145,7 @@ export function writeAnswer(db, actor, courseId, assignmentId, input, submit) {
     );
     await client.query('UPDATE academy.assignment_files SET attempt_id=$3 WHERE assignment_id=$1 AND student_id=$2 AND attempt_id IS NULL', [...key,rows[0].id]);
     await client.query('DELETE FROM academy.assignment_drafts WHERE assignment_id=$1 AND student_id=$2', key);
+    await completeSubmittedLesson(client, course, item.lesson_id, actor.id);
     await audit(client, actor, courseId, 'assignment.submitted');
     return rows[0];
   });
@@ -149,7 +153,7 @@ export function writeAnswer(db, actor, courseId, assignmentId, input, submit) {
 
 export function reviewAnswer(db, actor, courseId, assignmentId, attemptId, input) {
   return transaction(db, async client => {
-    await requireCourse(client, actor, courseId, { edit: true, lock: true });
+    const course = await requireCourse(client, actor, courseId, { edit: true, lock: true });
     const item = await assignment(client, courseId, assignmentId);
     if (actor.role === 'tutor') {
       const { rows: [authorized] } = await client.query(`SELECT a.id FROM academy.assignment_attempts a JOIN academy.enrollments e
@@ -162,11 +166,12 @@ export function reviewAnswer(db, actor, courseId, assignmentId, attemptId, input
     const feedback = academyRichField(input, 'feedback', 12000, { required: status === 'needs_revision', images: false });
     if (status === 'graded' && (!item.max_marks || !Number.isInteger(score) || score < 0 || score > item.max_marks)) throw new AcademyError(400, 'Enter a score within the assignment marks.');
     const { rows } = await client.query(
-      "UPDATE academy.assignment_attempts SET status=$1,score=$2,feedback=$3,feedback_html=$4,reviewer_id=$5,reviewed_at=now() WHERE id=$6 AND assignment_id=$7 AND status='submitted' RETURNING id,status",
+      "UPDATE academy.assignment_attempts SET status=$1,score=$2,feedback=$3,feedback_html=$4,reviewer_id=$5,reviewed_at=now() WHERE id=$6 AND assignment_id=$7 AND status='submitted' RETURNING id,status,student_id",
       [status, status === 'graded' ? score : null, feedback.text, feedback.html, actor.id, uuid(attemptId), assignmentId],
     );
     if (!rows.length) throw new AcademyError(409, 'This submission is unavailable for review.');
     await audit(client, actor, courseId, 'assignment.' + status);
+    if (status === 'graded' || status === 'completed') await queueEarnedCertificate(client, course, rows[0].student_id);
     return rows[0];
   });
 }
@@ -188,7 +193,9 @@ export function registerAssignments(router, database, handle, drive = academyDri
   const args = req => [database(), req.academyActor, req.params.courseId];
   router.get(base, handle(async (req, res) => res.json({ assignments: await listAssignments(...args(req)) })));
   router.post(base, handle(async (req, res) => res.status(201).json(await createAssignment(...args(req), req.body))));
-  router.get(base + '/:assignmentId', handle(async (req, res) => res.json(await viewAssignment(...args(req), req.params.assignmentId))));
+  const selectedStudent = (req) => typeof req.query.student === 'string' && req.query.student.length <= 128
+    ? req.query.student : null;
+  router.get(base + '/:assignmentId', handle(async (req, res) => res.json(await viewAssignment(...args(req), req.params.assignmentId, selectedStudent(req)))));
   router.patch(base + '/:assignmentId', handle(async (req, res) => res.json(await editAssignment(...args(req), req.params.assignmentId, req.body))));
   for (const [path, submit] of [['draft', false], ['submit', true]]) {
     router.put(base + '/:assignmentId/' + path, handle(async (req, res) => res.json(await writeAnswer(...args(req), req.params.assignmentId, req.body, submit))));
@@ -202,7 +209,7 @@ export function registerAssignments(router, database, handle, drive = academyDri
       const course = await requireCourse(client, actor, courseId);
       const item = await assignment(client, courseId, assignmentId);
       await requireLessonProgression(client, actor, course, item.lesson_id);
-      return viewQuiz(client, actor, item.id);
+      return viewQuiz(client, actor, item.id, selectedStudent(req));
     });
     res.json(result);
   }));
@@ -238,14 +245,7 @@ export function registerAssignments(router, database, handle, drive = academyDri
       const item = await assignment(client, courseId, assignmentId);
       await requireLessonProgression(client, actor, course, item.lesson_id);
       const attempt = await submitQuiz(client, actor, courseId, item.id, req.body);
-      if (item.lesson_id && course.progressionMode === 'assignment') {
-        await client.query(`INSERT INTO academy.lesson_progress(lesson_id,user_id)
-          SELECT $2,$3 WHERE NOT EXISTS (
-            SELECT 1 FROM academy.assignments a WHERE a.course_id=$1 AND a.lesson_id=$2 AND NOT EXISTS (
-              SELECT 1 FROM academy.assignment_quiz_attempts q WHERE q.assignment_id=a.id AND q.student_id=$3
-            )
-          ) ON CONFLICT DO NOTHING`, [courseId, item.lesson_id, actor.id]);
-      }
+      await completeSubmittedLesson(client, course, item.lesson_id, actor.id);
       await queueEarnedCertificate(client, course, actor.id);
       return attempt;
     });
@@ -307,7 +307,7 @@ export function registerAssignments(router, database, handle, drive = academyDri
     if (!studentId || studentId.length > 128) throw new AcademyError(400, 'Select an enrolled student.');
     const feedback = academyRichField(req.body, 'feedback', 12000, { required: false, images: false });
     const result = await transaction(db, async (client) => {
-      await requireCourse(client, actor, courseId, { edit: true, lock: true });
+      const course = await requireCourse(client, actor, courseId, { edit: true, lock: true });
       const item = await assignment(client, courseId, assignmentId);
       if (item.hasQuiz) throw new AcademyError(409, 'The student can submit this homework in the quiz.');
       const { rows: [membership] } = await client.query(
@@ -325,9 +325,17 @@ export function registerAssignments(router, database, handle, drive = academyDri
          VALUES($1,$2,$3,'Practical work observed by the tutor.',$4,'completed',$5,now(),$6,$7) RETURNING id`,
         [courseId, assignmentId, studentId, (last?.attempt ?? 0) + 1, actor.id, feedback.text, feedback.html]);
       await audit(client, actor, courseId, 'assignment.practice_confirmed');
+      await completeSubmittedLesson(client, course, item.lesson_id, studentId);
+      await queueEarnedCertificate(client, course, studentId);
       return saved;
     });
+    await delivery.start(db, courseId, studentId);
     res.status(201).json(result);
   }));
-  router.patch(base + '/:assignmentId/attempts/:attemptId', handle(async (req, res) => res.json(await reviewAnswer(...args(req), req.params.assignmentId, req.params.attemptId, req.body))));
+  router.patch(base + '/:assignmentId/attempts/:attemptId', handle(async (req, res) => {
+    const [db, actor, courseId] = args(req);
+    const { student_id, ...result } = await reviewAnswer(db, actor, courseId, req.params.assignmentId, req.params.attemptId, req.body);
+    if (result.status === 'graded' || result.status === 'completed') await delivery.start(db, courseId, student_id);
+    res.json(result);
+  }));
 }

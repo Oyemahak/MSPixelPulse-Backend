@@ -4,7 +4,7 @@ export const progressionModes = ['free', 'lesson', 'assignment', 'module'];
 
 const lockMessage = {
   lesson: 'Mark the current lesson complete to open the next one.',
-  assignment: 'Finish the current lesson and submit its quiz to open the next one.',
+  assignment: 'Finish the current lesson and submit its work to open the next one.',
   module: 'Finish the previous module to open this lesson.',
 };
 
@@ -53,12 +53,14 @@ export async function studentProgression(client, course, studentId) {
       LEFT JOIN academy.lesson_progression_overrides o ON o.course_id=m.course_id AND o.lesson_id=l.id AND o.student_id=$2
       LEFT JOIN LATERAL (
         SELECT jsonb_agg(jsonb_build_object('id',a.id,'title',a.title,'status',latest.status,
-          'hasQuiz',quiz.present,'summary',CASE WHEN quiz.present THEN '10 questions · 100 points' ELSE left(a.instructions,160) END)
+          'hasQuiz',quiz.question_count IS NOT NULL,
+          'summary',CASE WHEN quiz.question_count IS NOT NULL THEN quiz.question_count || ' questions · 100 points' ELSE a.max_marks || ' marks' END)
           ORDER BY a.created_at,a.id) AS items
         FROM academy.assignments a
-        CROSS JOIN LATERAL (
-          SELECT EXISTS (SELECT 1 FROM academy.assignment_quiz_versions q WHERE q.assignment_id=a.id) AS present
-        ) quiz
+        LEFT JOIN LATERAL (
+          SELECT jsonb_array_length(q.questions) AS question_count FROM academy.assignment_quiz_versions q
+          WHERE q.assignment_id=a.id ORDER BY q.version DESC LIMIT 1
+        ) quiz ON true
         LEFT JOIN LATERAL (
           SELECT x.status FROM academy.assignment_attempts x
           WHERE x.assignment_id=a.id AND x.student_id=$2 ORDER BY x.attempt DESC LIMIT 1
@@ -67,6 +69,16 @@ export async function studentProgression(client, course, studentId) {
       ) a ON true
       WHERE m.course_id=$1 ORDER BY m.position,l.position`, [course.id, studentId]);
   return progressionAccess(rows, course.progressionMode);
+}
+
+export async function completeSubmittedLesson(client, course, lessonId, studentId) {
+  if (!lessonId || course.progressionMode !== 'assignment') return;
+  await client.query(`INSERT INTO academy.lesson_progress(lesson_id,user_id)
+    SELECT $2,$3 WHERE NOT EXISTS (
+      SELECT 1 FROM academy.assignments a WHERE a.course_id=$1 AND a.lesson_id=$2 AND NOT EXISTS (
+        SELECT 1 FROM academy.assignment_attempts p WHERE p.assignment_id=a.id AND p.student_id=$3
+      )
+    ) ON CONFLICT DO NOTHING`, [course.id, lessonId, studentId]);
 }
 
 export async function requireLessonProgression(client, actor, course, lessonId) {

@@ -9,10 +9,10 @@ const site = 'https://mspixelpulse.com';
 const due = "status='pending' AND next_attempt_at<=now() AND (leased_until IS NULL OR leased_until<now())";
 
 const metrics = `CROSS JOIN LATERAL (
-  SELECT count(*)::int AS assignments,
-    count(*) FILTER (WHERE quiz.exists)::int AS total_quizzes,
+  SELECT count(*) FILTER (WHERE quiz.exists)::int AS total_quizzes,
     count(*) FILTER (WHERE quiz.exists AND quiz.submitted_at IS NOT NULL)::int AS completed_quizzes,
-    max(quiz.submitted_at) AS last_submission
+    count(*) FILTER (WHERE NOT quiz.exists AND practice.reviewed_at IS NULL)::int AS pending_practice,
+    max(greatest(quiz.submitted_at,practice.reviewed_at)) AS last_submission
   FROM academy.assignments a
   CROSS JOIN LATERAL (
     SELECT EXISTS(SELECT 1 FROM academy.assignment_quiz_versions v WHERE v.assignment_id=a.id) AS exists,
@@ -20,6 +20,10 @@ const metrics = `CROSS JOIN LATERAL (
        JOIN academy.assignment_attempts attempt ON attempt.id=qa.attempt_id
        WHERE qa.assignment_id=a.id AND qa.student_id=e.user_id) AS submitted_at
   ) quiz
+  LEFT JOIN LATERAL (
+    SELECT min(p.reviewed_at) AS reviewed_at FROM academy.assignment_attempts p
+    WHERE p.assignment_id=a.id AND p.student_id=e.user_id AND p.status IN ('graded','completed')
+  ) practice ON NOT quiz.exists
   WHERE a.course_id=e.course_id
 ) q
 CROSS JOIN LATERAL (
@@ -32,13 +36,12 @@ CROSS JOIN LATERAL (
   )
 ) remaining`;
 
-const quizCourse = 'q.total_quizzes>0 AND q.total_quizzes=q.assignments';
-const earned = `${quizCourse} AND q.total_quizzes=q.completed_quizzes AND remaining.missing=0`;
+const earned = 'q.total_quizzes>0 AND q.total_quizzes=q.completed_quizzes AND remaining.missing=0 AND (NOT c.require_all_assignments OR q.pending_practice=0)';
 
 export async function queueEarnedCertificate(client, course, studentId) {
   if (!course.certificateEnabled || course.status !== 'published') return false;
   const { rows: [job] } = await client.query(`INSERT INTO academy.certificate_deliveries(course_id,student_id)
-    SELECT e.course_id,e.user_id FROM academy.enrollments e ${metrics}
+    SELECT e.course_id,e.user_id FROM academy.enrollments e JOIN academy.courses c ON c.id=e.course_id ${metrics}
     WHERE e.course_id=$1 AND e.user_id=$2 AND e.status='active' AND ${earned}
       AND NOT EXISTS(SELECT 1 FROM academy.certificates c WHERE c.course_id=e.course_id AND c.student_id=e.user_id)
     ON CONFLICT(course_id,student_id) DO UPDATE SET status='pending',queued_at=now(),next_attempt_at=now()
@@ -100,7 +103,7 @@ async function readOrIssue(db, job, student, users) {
       AT TIME ZONE 'America/Toronto')::date::text AS finished,q.total_quizzes,
       coalesce((SELECT sum(a.actual_minutes)::int FROM academy.session_attendees a JOIN academy.sessions s ON s.id=a.session_id
         WHERE a.course_id=$1 AND a.student_id=$2 AND a.attendance='present' AND s.state<>'cancelled'),0) AS delivered
-      FROM academy.enrollments e ${metrics}
+      FROM academy.enrollments e JOIN academy.courses c ON c.id=e.course_id ${metrics}
       WHERE e.course_id=$1 AND e.user_id=$2 AND ${earned}`, values);
     if (!completion) return null;
     const { rows: [signature] } = await client.query(`SELECT signer_name AS "signerName",signer_title AS "signerTitle",

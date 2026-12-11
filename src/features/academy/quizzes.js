@@ -39,18 +39,17 @@ async function currentQuiz(client, assignmentId) {
   return quiz ?? null;
 }
 
-export async function viewQuiz(client, actor, assignmentId) {
+export async function viewQuiz(client, actor, assignmentId, filterStudent) {
   const quiz = await currentQuiz(client, assignmentId);
   if (!quiz) return { quiz: null, attempts: [] };
   const student = actor.role === 'student';
-  const tutor = actor.role === 'tutor';
-  const filter = student ? 'AND a.student_id=$2' : tutor ? `AND EXISTS (
+  const filter = `AND ($2::text IS NULL OR a.student_id=$2) AND ($3::text IS NULL OR EXISTS (
     SELECT 1 FROM academy.enrollments e WHERE e.course_id=a.course_id AND e.user_id=a.student_id
-    AND (e.assigned_tutor_id IS NULL OR e.assigned_tutor_id=$2))` : '';
+    AND (e.assigned_tutor_id IS NULL OR e.assigned_tutor_id=$3)))`;
   const { rows } = await client.query(`SELECT ${attemptColumns}
     FROM ${attemptSource}
     WHERE q.assignment_id=$1 ${filter} ORDER BY a.submitted_at DESC,a.attempt DESC,a.id`,
-    student || tutor ? [assignmentId, actor.id] : [assignmentId]);
+    [assignmentId, student ? actor.id : filterStudent || null, actor.role === 'tutor' ? actor.id : null]);
   return {
     quiz: student ? { ...quiz, questions: studentQuizQuestions(quiz.questions) } : quiz,
     attempts: rows.map(attemptResult),
