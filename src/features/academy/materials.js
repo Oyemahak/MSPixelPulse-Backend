@@ -24,6 +24,16 @@ const previewType = /^(application\/pdf|image\/(jpeg|png|webp|gif)|video\/mp4|au
 const isPresentation = (file) => file.mimeType === 'application/pdf' && (file.presentationFor || /-slides\.pdf$/i.test(file.name));
 const isDayOneReference = (file) => file.mimeType === 'application/pdf' &&
   /^(day 1 — (visual revision notes|macbook shortcut guide)|understanding online accounts — common questions)\.pdf$/i.test(file.name);
+const dayOneEditableFiles = new Map([
+  ['Day 1 — Getting Comfortable with Your MacBook.pptx', pptxType],
+  ['Day 1 — NotebookLM source and video instructions.docx', fileTypes.get('docx')],
+]);
+
+function isDayOneEditableFile(course, lesson, file) {
+  const mimeType = dayOneEditableFiles.get(file.name);
+  return course.slug === 'digital-life-mastery' && lesson.title === 'Day 1 — Getting Comfortable with Your MacBook' &&
+    Boolean(mimeType) && mimeType === file.mimeType;
+}
 
 function fileView({ presentationFor, ...file }, student = false) {
   return {
@@ -180,7 +190,7 @@ export function registerMaterials(router, database, handle, drive = academyDrive
     const materials = await transaction(db, async (client) => {
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
       const course = await requireCourse(client, req.academyActor, courseId);
-      await requireLesson(client, courseId, lessonId);
+      const lesson = await requireLesson(client, courseId, lessonId);
       await requireLessonProgression(client, req.academyActor, course, lessonId);
       const { rows } = await client.query(
         `SELECT ${presentationFields}, url FROM academy.materials WHERE lesson_id=$1 AND archived_at IS NULL
@@ -189,7 +199,7 @@ export function registerMaterials(router, database, handle, drive = academyDrive
       const activeDecks = new Set(rows.filter((file) => file.mimeType === pptxType).map((file) => file.id));
       const available = student ? rows.filter((file) => !file.presentationFor || activeDecks.has(file.presentationFor)) : rows;
       const presentation = student && available.find(isPresentation);
-      return available.filter((file) => !student || file.url ||
+      return available.filter((file) => !student || file.url || isDayOneEditableFile(course, lesson, file) ||
         (presentation ? file.id === presentation.id || isDayOneReference(file) : previewType.test(file.mimeType)))
         .map(({ url, ...file }) => url ? { ...fileView(file, student), url } : fileView(file, student));
     });
@@ -304,7 +314,7 @@ export function registerMaterials(router, database, handle, drive = academyDrive
     const file = await transaction(database(), async (client) => {
       await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
       const course = await requireCourse(client, req.academyActor, courseId);
-      await requireLesson(client, courseId, lessonId);
+      const lesson = await requireLesson(client, courseId, lessonId);
       await requireLessonProgression(client, req.academyActor, course, lessonId);
       const { rows: [file] } = await client.query(
         `SELECT material.drive_file_id,material.name,material.mime_type
@@ -313,7 +323,9 @@ export function registerMaterials(router, database, handle, drive = academyDrive
            SELECT 1 FROM academy.materials deck WHERE deck.id=material.presentation_id AND deck.archived_at IS NULL
          ))`, [childId(materialId), lessonId, req.academyActor.role]);
       if (!file?.drive_file_id) throw new AcademyError(404, 'File not found.');
-      if (req.academyActor.role === 'student' && !previewType.test(file.mime_type)) {
+      const editableDownload = mode === 'download' &&
+        isDayOneEditableFile(course, lesson, { name: file.name, mimeType: file.mime_type });
+      if (req.academyActor.role === 'student' && !previewType.test(file.mime_type) && !editableDownload) {
         throw new AcademyError(404, 'File not found.');
       }
       if (mode === 'preview' && !previewType.test(file.mime_type)) throw new AcademyError(415, 'A preview is unavailable for this file.');

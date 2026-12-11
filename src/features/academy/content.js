@@ -29,7 +29,7 @@ export async function audit(client, actor, courseId, action) {
 
 export async function requireLesson(db, courseId, lessonId) {
   const { rows: [lesson] } = await db.query(
-    `SELECT l.id FROM academy.lessons l JOIN academy.modules m ON m.id = l.module_id
+    `SELECT l.id, l.title FROM academy.lessons l JOIN academy.modules m ON m.id = l.module_id
      WHERE l.id = $1 AND m.course_id = $2`, [childId(lessonId), courseId]);
   if (!lesson) throw new AcademyError(404, 'Lesson not found.');
   return lesson;

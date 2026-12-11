@@ -33,7 +33,8 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
         driveFile = { name, parents: [parentId], mimeType, size, appProperties: { ...appProperties, mspixelpulseManaged: 'true' } };
         return { uploadUrl: 'https://drive.example.test/upload' };
       },
-      metadata: async (id) => ['uploaded-fixture','replacement-fixture','assignment-fixture'].includes(id) ? driveFile : { ...driveFile, parents: ['another-folder'] },
+      metadata: async (id) => ['uploaded-fixture','replacement-fixture','assignment-fixture',
+        'day-one-presentation','day-one-video-source','staff-deck'].includes(id) ? driveFile : { ...driveFile, parents: ['another-folder'] },
       download: async () => Readable.from(['fixture-body']),
     },
     generator: {
@@ -62,7 +63,7 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
     return { code: response.status, data: response.status === 204 ? null : json ? await response.json() : await response.text() };
   }
 
-  const details = { title: 'Disposable course', slug: 'disposable-course' };
+  const details = { title: 'Disposable course', slug: 'digital-life-mastery' };
   assert.equal((await request(null, 'GET', '/courses')).code, 401);
   assert.equal((await request('client', 'GET', '/courses')).code, 403);
   assert.equal((await request('student', 'POST', '/courses', details)).code, 403);
@@ -144,6 +145,27 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
   assert.equal((await request('student','GET',downloadPath)).code,200);
   assert.equal((await request('student','GET',materialsPath+'/'+updated.data.id+'/download')).code,404);
 
+  const dayOne = await request('tutor', 'POST', course + '/modules/' + createdModule.data.id + '/lessons', {
+    title: 'Day 1 — Getting Comfortable with Your MacBook', instructions: 'Practise finding your files.',
+  });
+  assert.equal(dayOne.code, 201);
+  const dayOneMaterials = course + '/lessons/' + dayOne.data.id + '/materials';
+  for (const [driveId, name, studentCanDownload] of [
+    ['day-one-presentation', 'Day 1 — Getting Comfortable with Your MacBook.pptx', true],
+    ['day-one-video-source', 'Day 1 — NotebookLM source and video instructions.docx', true],
+    ['staff-deck', 'Staff-only presentation.pptx', false],
+  ]) {
+    const { data: start } = await request('tutor', 'POST', dayOneMaterials + '/upload', { name, size: 12 });
+    const uploaded = await request('tutor', 'POST', dayOneMaterials + '/complete', { token: start.token, driveId });
+    assert.equal(uploaded.code, 201);
+    const filePath = dayOneMaterials + '/' + uploaded.data.id;
+    const studentFiles = await request('student', 'GET', dayOneMaterials);
+    assert.equal(studentFiles.data.materials.some((file) => file.id === uploaded.data.id), studentCanDownload);
+    assert.equal((await request('student', 'GET', filePath + '/download')).code, studentCanDownload ? 200 : 404);
+    assert.equal((await request('other-student', 'GET', filePath + '/download')).code, 404);
+    assert.equal((await request('student', 'GET', filePath + '/preview')).code, 404);
+  }
+
   const assignmentPath = course + '/assignments';
   const assignmentFields = { title: 'Practice task', instructions: 'Describe what you learned.', maxMarks: 10 };
   assert.equal((await request('student', 'POST', assignmentPath, assignmentFields)).code, 403);
@@ -198,7 +220,8 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
   const { rows } = await sql.query('SELECT action,subject_user_id FROM academy.audit_events WHERE course_id = $1', [id]);
   assert.deepEqual(rows.map(r => r.action).sort(), [
     'assignment.created', 'assignment.graded', 'assignment.needs_revision', 'assignment.submitted', 'assignment.submitted',
-    'course.archived', 'course.created', 'course.published', 'lesson.created', 'lesson.updated', 'material.added', 'material.replaced', 'material.restored', 'module.created',
+    'course.archived', 'course.created', 'course.published', 'lesson.created', 'lesson.created', 'lesson.updated',
+    'material.added', 'material.added', 'material.added', 'material.added', 'material.replaced', 'material.restored', 'module.created',
     'student.assigned', 'student.assigned', 'student.removed', 'tutor.assigned',
   ]);
   assert.deepEqual(rows.filter(row => row.action === 'student.assigned').map(row => row.subject_user_id).sort(),
