@@ -9,6 +9,7 @@ import { contentRouter } from './content.js';
 import { registerMaterials } from './materials.js';
 import { registerLessonBlocks } from './lessonBlocks.js';
 import { registerOperations } from './operations.js';
+import { registerStudentProfile } from './studentProfile.js';
 import { certificateDelivery } from './certificateDelivery.js';
 import { registerGeneration } from './generation.js';
 import { addCourseMember, createCourse, duplicateCourse, listCourses, removeCourseMember, setCourseStatus, updateCourse } from './courses.js';
@@ -81,7 +82,8 @@ export function academyRouter({ authenticate = requirePortalAuth, users = usersR
   registerMaterials(router, database, handle, drive);
   registerLessonBlocks(router, database, handle);
   registerGeneration(router, database, handle, generator);
-  registerOperations(router, database, handle, users, delivery);
+  registerOperations(router, database, handle, users, delivery, drive);
+  registerStudentProfile(router, database, handle, users);
 
   router.use((error, _req, res, next) => {
     if (res.headersSent) return next(error);

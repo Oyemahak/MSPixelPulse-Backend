@@ -208,8 +208,11 @@ export async function updateEnrollment(db, users, actor, courseId, studentId, in
   });
 }
 
-export async function enrollments(db, actor) {
+export async function enrollments(db, actor, studentId) {
   const scope = actor.role === 'admin' ? 'TRUE' : actor.role === 'student' ? 'e.user_id=$1' : enrolledTutor;
+  const values = actor.role === 'admin' ? [] : [actor.id];
+  if (studentId !== undefined) values.push(studentId);
+  const studentScope = studentId === undefined ? '' : ' AND e.user_id=$' + values.length;
   const { rows } = await db.query(`
     WITH training AS (
       SELECT a.course_id, a.student_id, SUM(a.actual_minutes)::int AS minutes
@@ -239,9 +242,9 @@ export async function enrollments(db, actor) {
     LEFT JOIN training ON training.course_id=e.course_id AND training.student_id=e.user_id
     LEFT JOIN hourly ON hourly.course_id=e.course_id AND hourly.student_id=e.user_id
     LEFT JOIN receipts ON receipts.course_id=e.course_id AND receipts.student_id=e.user_id
-    WHERE ${scope}
+    WHERE ${scope}${studentScope}
     ORDER BY c.title, e.user_id
-  `, actor.role === 'admin' ? [] : [actor.id]);
+  `, values);
 
   return rows.map(({ hourly_billed_cents: hourlyBilled, ...row }) => {
     if (actor.role === 'tutor') {
@@ -259,12 +262,15 @@ export async function enrollments(db, actor) {
   });
 }
 
-export async function sessions(db, actor) {
+export async function sessions(db, actor, studentId) {
   const visibility = actor.role === 'admin' ? 'TRUE' : actor.role === 'tutor' ? 's.tutor_id=$1' : `a.student_id=$1
     AND c.status='published' AND EXISTS (
       SELECT 1 FROM academy.enrollments e
       WHERE e.course_id=s.course_id AND e.user_id=$1 AND e.status IN ('active', 'completed')
     )`;
+  const values = actor.role === 'admin' ? [] : [actor.id];
+  if (studentId !== undefined) values.push(studentId);
+  const studentScope = studentId === undefined ? '' : ' AND a.student_id=$' + values.length;
   const { rows } = await db.query(`
     SELECT s.id, s.course_id, s.module_id, s.tutor_id, s.starts_at, s.scheduled_minutes, s.delivery, s.location, s.state,s.recurring_schedule_id,
       c.title, m.title AS module_title,
@@ -274,12 +280,12 @@ export async function sessions(db, actor) {
     JOIN academy.courses c ON c.id=s.course_id
     LEFT JOIN academy.modules m ON m.id=s.module_id
     JOIN academy.session_attendees a ON a.session_id=s.id
-    WHERE ${visibility}
+    WHERE ${visibility}${studentScope}
       AND (s.starts_at >= now() - interval '365 days' OR a.attendance <> 'pending')
     GROUP BY s.id, c.title, m.title
     ORDER BY s.starts_at DESC
     LIMIT 1000
-  `, actor.role === 'admin' ? [] : [actor.id]);
+  `, values);
   return rows;
 }
 
@@ -425,16 +431,19 @@ export async function recordAttendance(db, actor, sessionId, studentId, input) {
   });
 }
 
-export async function payments(db, actor) {
+export async function payments(db, actor, studentId) {
   if (actor.role === 'tutor') throw new AcademyError(403, 'Billing access is restricted.');
   const admin = actor.role === 'admin';
+  const values = admin ? [] : [actor.id];
+  if (studentId !== undefined) values.push(studentId);
+  const studentScope = studentId === undefined ? '' : ' AND p.student_id=$' + values.length;
   const { rows } = await db.query(`
     SELECT p.id, p.course_id, p.student_id, p.session_id, p.amount_cents, p.paid_at, p.method,
       ${admin ? 'p.notes, p.void_reason,' : ''} p.voided_at, c.title
     FROM academy.payments p JOIN academy.courses c ON c.id=p.course_id
-    WHERE ${admin ? 'TRUE' : 'p.student_id=$1 AND p.voided_at IS NULL'}
+    WHERE ${admin ? 'TRUE' : 'p.student_id=$1 AND p.voided_at IS NULL'}${studentScope}
     ORDER BY p.paid_at DESC, p.created_at DESC LIMIT 1000
-  `, admin ? [] : [actor.id]);
+  `, values);
   return rows;
 }
 

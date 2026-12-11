@@ -33,7 +33,7 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
         driveFile = { name, parents: [parentId], mimeType, size, appProperties: { ...appProperties, mspixelpulseManaged: 'true' } };
         return { uploadUrl: 'https://drive.example.test/upload' };
       },
-      metadata: async (id) => ['uploaded-fixture','replacement-fixture'].includes(id) ? driveFile : { ...driveFile, parents: ['another-folder'] },
+      metadata: async (id) => ['uploaded-fixture','replacement-fixture','assignment-fixture'].includes(id) ? driveFile : { ...driveFile, parents: ['another-folder'] },
       download: async () => Readable.from(['fixture-body']),
     },
     generator: {
@@ -147,12 +147,22 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
   const assignmentPath = course + '/assignments';
   const assignmentFields = { title: 'Practice task', instructions: 'Describe what you learned.', maxMarks: 10 };
   assert.equal((await request('student', 'POST', assignmentPath, assignmentFields)).code, 403);
-  assert.equal((await request('other-tutor', 'POST', assignmentPath, assignmentFields)).code, 400);
-  const { rows: [legacyAssignment] } = await sql.query(`INSERT INTO academy.assignments
-    (course_id,title,instructions,max_marks) VALUES($1,$2,$3,$4) RETURNING id`,
-    [id, assignmentFields.title, assignmentFields.instructions, assignmentFields.maxMarks]);
-  const assignment = assignmentPath + '/' + legacyAssignment.id;
+  assert.equal((await request('tutor', 'POST', assignmentPath, { ...assignmentFields, maxMarks: 0 })).code, 400);
+  const practical = await request('tutor', 'POST', assignmentPath, assignmentFields);
+  assert.equal(practical.code, 201);
+  assert.equal(practical.data.hasQuiz, false);
+  const assignment = assignmentPath + '/' + practical.data.id;
   assert.equal((await request('other-student', 'GET', assignment)).code, 404);
+  const uploadPractice = await request('student', 'POST', assignment + '/files/upload', { name: 'practice.mov', size: 12 });
+  assert.equal(uploadPractice.code, 200);
+  assert.equal(uploadPractice.data.mimeType, 'video/quicktime');
+  const practiceFile = await request('student', 'POST', assignment + '/files/complete', {
+    token: uploadPractice.data.token, driveId: 'assignment-fixture',
+  });
+  assert.equal(practiceFile.code, 201);
+  const privatePractice = assignment + '/files/' + practiceFile.data.id + '/download';
+  assert.equal((await request('student', 'GET', privatePractice)).code, 200);
+  assert.equal((await request('tutor', 'GET', privatePractice)).code, 404);
   const answer = { answer: 'First answer', previousAttempt: null, revision: null };
   const draft = await request('student', 'PUT', assignment + '/draft', answer);
   assert.equal(draft.code, 200);
@@ -161,6 +171,8 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
   assert.equal((await request('student', 'PUT', assignment + '/submit', answer)).code, 409);
   const first = await request('student', 'PUT', assignment + '/submit', { ...answer, revision: draft.data.revision });
   assert.equal(first.code, 200);
+  assert.equal((await request('tutor', 'GET', privatePractice)).code, 200);
+  assert.equal((await request('other-student', 'GET', privatePractice)).code, 404);
   assert.equal((await request('student', 'GET', assignment)).data.draft, null);
   const firstReview = assignment + '/attempts/' + first.data.id;
   assert.equal((await request('student', 'PATCH', firstReview, { status: 'graded', score: 8, feedback: '' })).code, 403);
@@ -185,7 +197,7 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
   assert.deepEqual(await ids('student'), []);
   const { rows } = await sql.query('SELECT action,subject_user_id FROM academy.audit_events WHERE course_id = $1', [id]);
   assert.deepEqual(rows.map(r => r.action).sort(), [
-    'assignment.graded', 'assignment.needs_revision', 'assignment.submitted', 'assignment.submitted',
+    'assignment.created', 'assignment.graded', 'assignment.needs_revision', 'assignment.submitted', 'assignment.submitted',
     'course.archived', 'course.created', 'course.published', 'lesson.created', 'lesson.updated', 'material.added', 'material.replaced', 'material.restored', 'module.created',
     'student.assigned', 'student.assigned', 'student.removed', 'tutor.assigned',
   ]);

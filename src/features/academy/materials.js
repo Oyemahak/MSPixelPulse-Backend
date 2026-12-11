@@ -22,6 +22,8 @@ const materialFields = 'id, name, mime_type AS "mimeType", size_bytes AS "size"'
 const presentationFields = materialFields + ', presentation_id AS "presentationFor"';
 const previewType = /^(application\/pdf|image\/(jpeg|png|webp|gif)|video\/mp4|audio\/(mpeg|mp4|wav))$/;
 const isPresentation = (file) => file.mimeType === 'application/pdf' && (file.presentationFor || /-slides\.pdf$/i.test(file.name));
+const isDayOneReference = (file) => file.mimeType === 'application/pdf' &&
+  /^(day 1 — (visual revision notes|macbook shortcut guide)|understanding online accounts — common questions)\.pdf$/i.test(file.name);
 
 function fileView({ presentationFor, ...file }, student = false) {
   return {
@@ -52,10 +54,10 @@ async function authorizeUpload(db, actor, courseId, lessonId, lock = false) {
   await requireLesson(db, courseId, lessonId);
 }
 
-function uploadFields(body) {
+function uploadFields(body, scope) {
   const name = String(body?.name ?? '').replace(/[\u0000-\u001f\u007f/\\]/g, '').trim();
   const extension = name.split('.').at(-1).toLowerCase();
-  const mimeType = fileTypes.get(extension);
+  const mimeType = scope === 'academy-assignment' && extension === 'mov' ? 'video/quicktime' : fileTypes.get(extension);
   const size = body?.size;
   if (!name.includes('.') || !mimeType || name.length > 180) {
     throw new AcademyError(415, 'Choose a PDF, PowerPoint, Word document, supported image, audio or MP4 file.');
@@ -67,7 +69,7 @@ function uploadFields(body) {
 }
 
 export async function initiateAcademyUpload(drive, body, origin, scope, owner) {
-  const file = uploadFields(body);
+  const file = uploadFields(body, scope);
   const id = randomUUID();
   const parentId = await drive.folder();
   const { uploadUrl } = await drive.start({
@@ -188,7 +190,7 @@ export function registerMaterials(router, database, handle, drive = academyDrive
       const available = student ? rows.filter((file) => !file.presentationFor || activeDecks.has(file.presentationFor)) : rows;
       const presentation = student && available.find(isPresentation);
       return available.filter((file) => !student || file.url ||
-        (presentation ? file.id === presentation.id : previewType.test(file.mimeType)))
+        (presentation ? file.id === presentation.id || isDayOneReference(file) : previewType.test(file.mimeType)))
         .map(({ url, ...file }) => url ? { ...fileView(file, student), url } : fileView(file, student));
     });
     res.json({ materials });

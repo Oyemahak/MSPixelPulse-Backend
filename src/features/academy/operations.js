@@ -8,6 +8,7 @@ import { certificateProgress } from './certificateDelivery.js';
 import { sessionPayments, updateSessionPayment } from './sessionPayments.js';
 import { changeRecurrence, createRecurrence, listRecurrences, refreshRecurringClasses } from './recurrences.js';
 import { calendarStatus, syncCalendarSession } from './academyCalendar.js';
+import { registerTutorQuestions } from './questions.js';
 import {
   audit, boundedText, changeSession, createSession, directory, enrollStudent, enrollments, payments, recordAttendance,
   recordPayment, requireAdmin, requireEnrollment, saveTutorProfile, sessions, updateEnrollment, uuid, voidPayment,
@@ -140,7 +141,7 @@ async function issueCertificate(db, users, actor, body) {
   });
 }
 
-export function registerOperations(router, database, handle, users, delivery) {
+export function registerOperations(router, database, handle, users, delivery, drive) {
   const read = (path, fn) => router.get('/operations' + path, handle(async (req, res) => {
     res.json(await fn(database(), req.academyActor, req));
   }));
@@ -174,41 +175,7 @@ export function registerOperations(router, database, handle, users, delivery) {
   write('post', '/sessions', (db, actor, req) => createSession(db, users, actor, req.body), 201);
   write('patch', '/sessions/:id', (db, actor, req) => changeSession(db, actor, req.params.id, req.body));
   write('put', '/sessions/:id/attendance/:studentId', (db, actor, req) => recordAttendance(db, actor, req.params.id, req.params.studentId, req.body));
-  read('/questions', async (db, actor) => {
-    const admin = actor.role === 'admin';
-    const scope = admin ? 'TRUE' : actor.role === 'student' ? 'q.student_id=$1' :
-      `(c.created_by=$1 OR EXISTS(SELECT 1 FROM academy.course_tutors t WHERE t.course_id=c.id AND t.user_id=$1))
-       AND (e.assigned_tutor_id IS NULL OR e.assigned_tutor_id=$1)`;
-    return (await db.query(`SELECT q.*,c.title FROM academy.course_questions q JOIN academy.courses c ON c.id=q.course_id
-       JOIN academy.enrollments e ON e.course_id=q.course_id AND e.user_id=q.student_id
-       WHERE ${scope} ORDER BY q.asked_at DESC LIMIT 250`, admin ? [] : [actor.id])).rows;
-  });
-  write('post', '/questions', async (db, actor, req) => {
-    if (actor.role !== 'student') throw new AcademyError(403,'Student access required.');
-    const courseId = req.body?.courseId;
-    const text = boundedText(req.body?.question,2000,'your question',{ required:true });
-    return transaction(db, async (client) => {
-      await requireCourse(client,actor,courseId,{ lock:true });
-      const { rows: [saved] } = await client.query(
-        'INSERT INTO academy.course_questions(course_id,student_id,question) VALUES($1,$2,$3) RETURNING id', [courseId,actor.id,text]);
-      return saved;
-    });
-  }, 201);
-  write('put', '/questions/:id', async (db, actor, req) => {
-    if (actor.role === 'student') throw new AcademyError(403,'Tutor access required.');
-    const id = uuid(req.params.id,'Question');
-    const answer = boundedText(req.body?.answer,3000,'your reply',{ required:true });
-    return transaction(db, async (client) => {
-      const { rows: [question] } = await client.query(
-        'SELECT q.course_id,q.student_id,e.assigned_tutor_id FROM academy.course_questions q JOIN academy.enrollments e ON e.course_id=q.course_id AND e.user_id=q.student_id WHERE q.id=$1',
-        [id]);
-      if (!question || (actor.role === 'tutor' && question.assigned_tutor_id && question.assigned_tutor_id !== actor.id)) {
-        throw new AcademyError(404,'Question not found.');
-      }
-      await requireCourse(client,actor,question.course_id,{ edit:true,lock:true });
-      await client.query('UPDATE academy.course_questions SET answer=$2,answered_at=now(),answered_by=$3 WHERE id=$1',[id,answer,actor.id]);
-    });
-  });
+  registerTutorQuestions(router, database, handle, users, drive);
   read('/payments', payments);
   read('/session-payments', sessionPayments);
   write('put', '/session-payments/:sessionId/:studentId',

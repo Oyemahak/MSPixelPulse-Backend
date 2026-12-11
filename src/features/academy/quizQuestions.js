@@ -44,7 +44,9 @@ function validAnswer(question, value, key = false) {
 }
 
 export function validateQuizQuestions(questions) {
-  if (!Array.isArray(questions) || questions.length !== 10) throw new AcademyError(400, 'Add exactly 10 questions.');
+  if (!Array.isArray(questions) || questions.length < 10 || questions.length > 15) {
+    throw new AcademyError(400, 'Add 10 to 15 questions.');
+  }
   const result = questions.map((input, index) => {
     const invalid = (message) => { throw new AcademyError(400, `Question ${index + 1} needs attention. ${message}`); };
     if (!plainObject(input) || !cleanId(input.id) || !types.has(input.type)) invalid('Choose a question type.');
@@ -117,7 +119,7 @@ export function gradeQuizQuestion(question, response, index) {
 
 export function gradeQuiz(questions, answers) {
   if (!plainObject(answers) || Object.keys(answers).length !== questions.length) {
-    throw new AcademyError(400, 'Answer all 10 questions before submitting.');
+    throw new AcademyError(400, `Answer all ${questions.length} questions before submitting.`);
   }
   const feedback = questions.map((question, index) => {
     const response = Object.hasOwn(answers, question.id) ? answers[question.id] : null;
