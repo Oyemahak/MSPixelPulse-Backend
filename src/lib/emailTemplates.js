@@ -34,11 +34,15 @@ export function contactConfirmationEmail(lead) {
     subject: "We received your message — MSPixelPulse",
     ...brandedEmail({
       eyebrow: "MSPixelPulse",
-      heading: `Thanks for reaching out, ${lead.name}`,
+      // The confirmation goes to whatever address was typed into a public form,
+      // so it must not echo visitor-supplied text (name or message): otherwise
+      // the form can be used to relay spam from the MSPixelPulse domain. The
+      // team notification keeps the full details.
+      heading: "Thanks for reaching out",
       intro: "Your message has been received. We will review the details and follow up using the contact information you provided.",
       rows: [
         { label: "Request", value: lead.inquiryType || "Website inquiry" },
-        { label: "Summary", value: lead.message },
+        { label: "Reference", value: String(lead._id || "").slice(0, 8) || "—" },
       ],
       button: { label: "Visit MSPixelPulse", url: siteUrl },
       footer: "This confirmation was sent because this address was used to contact MSPixelPulse. Please do not reply with passwords or private credentials.",
