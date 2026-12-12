@@ -1,6 +1,7 @@
 // Guided lesson decks: one slide plan becomes an editable PowerPoint and its matching private preview.
 // Every slide is described with a small set of drawing steps on a 1280 × 720 canvas, so both files share one layout.
-import PptxGenJS from 'pptxgenjs';
+// Loaded through the CommonJS wrapper: the package's ES module entry does not load in the hosted function.
+import PptxGenJS from './powerpoint.cjs';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import logo from './logo.cjs';
 
