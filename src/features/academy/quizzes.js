@@ -125,3 +125,23 @@ export async function submitQuiz(client, actor, courseId, assignmentId, input) {
     [actor.id, courseId, 'quiz.submitted']);
   return { attempt: attemptResult({ ...saved, versionId, answers, feedback, questions: quiz.questions }) };
 }
+
+// Completion-only courses show learners what they got right and why, without marks or percentages.
+// Scores stay in the database for staff and for any later change back to scored feedback.
+export function friendlyFeedback({ points, earnedPoints, ...item }) {
+  void points; void earnedPoints;
+  return item;
+}
+
+export function friendlyAttempt({ score, totalPoints, feedback, ...attempt }) {
+  void score; void totalPoints;
+  return { ...attempt, completionOnly: true, questionCount: feedback.length,
+    correctCount: feedback.filter(({ correct }) => correct).length, feedback: feedback.map(friendlyFeedback) };
+}
+
+export function friendlyQuiz({ quiz, attempts }) {
+  return {
+    quiz: quiz && { ...quiz, completionOnly: true, questions: quiz.questions.map(({ points, ...question }) => { void points; return question; }) },
+    attempts: attempts.map(friendlyAttempt),
+  };
+}
