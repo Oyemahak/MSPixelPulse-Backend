@@ -1,5 +1,11 @@
 # Agent System Changelog
 
+## 2026-12-12
+- Extended the lead pipeline with free-demo statuses (`under-review`, `demo-in-progress`, `demo-ready`, `preview-shared`, `consultation-requested`, `proposal-sent`, `converted`). `LEAD_STATUSES` in `src/models/Lead.js` is the single list; every previously stored value stays valid.
+- Added optional Admin-only lead `notes` and `nextFollowUpAt` (a `YYYY-MM-DD` day). They must be sent together and are written only by an explicit Admin save, so the provider's automatic header append always produces the same two trailing `Leads` columns. Public lead creation and status-only updates never touch them.
+- `GET /api/admin/leads` now accepts `limit` (default 250, maximum 1000) and reports `total`, `returned`, `limit`, and `truncated`.
+- Added the client testimonial workflow: `POST /api/testimonials` (pending, consent required, honeypot, rate limited), `GET /api/testimonials` (approved and consented only, display fields only), and Admin `GET/PATCH /api/admin/testimonials`. Records live in the existing `SiteContent` tab as kind `testimonial`, outside the generic content routes. No new tab or column.
+
 ## 2026-08-22
 - Added first-class `PortalNotifications` and `Receipts` provider-backed records, central event fan-out, role-aware recipients/deep links, explicit read state, and Admin operational-email category settings.
 - Added dedicated idempotent payment recording, stable payment/receipt identifiers, immutable snapshots, invoice-status reconciliation, retained void audit records, and private one-page Letter/A4 receipt PDFs.

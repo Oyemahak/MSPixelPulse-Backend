@@ -31,6 +31,7 @@ import userProfileRoutes from "../features/users/routes/index.js";
 import leadRoutes from "../features/leads/routes/index.js";
 import blogEngagementRoutes from "../features/blogEngagement/routes/index.js";
 import contentRoutes from "./content.js";
+import testimonialRoutes from "../features/testimonials/routes/index.js";
 import supportRoutes from "../features/support/routes/index.js";
 import notificationRoutes from "../features/notifications/routes/index.js";
 
@@ -70,6 +71,7 @@ router.use("/users", userProfileRoutes);
 router.use("/contact", leadRoutes);
 router.use("/blog-engagement", blogEngagementRoutes);
 router.use("/content", contentRoutes);
+router.use("/testimonials", testimonialRoutes);
 router.use("/support", supportRoutes);
 router.use("/notifications", notificationRoutes);
 
