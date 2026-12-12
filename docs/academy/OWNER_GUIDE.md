@@ -221,7 +221,9 @@ Slide layouts: `cover`, `places`, `picture`, `steps`, `shortcut`, `compare`, `fl
 ### Revision video (built on your Mac, no paid service)
 A lesson's video is made on your own computer with the free Kokoro-82M voice model and uploaded as private lesson files. Students can watch it when your Mac is off. The hosted Academy cannot run the voice model, so there is deliberately no "Generate video" button; Studio writes the narration and one local command builds the video.
 
-One-time setup (about 1.5 GB in the private workspace, never committed):
+The scripts live in `scripts/academy/media/` (see its README); the working copy, the voice model and all lesson content stay in the private workspace.
+
+One-time setup (about 3 GB in the private workspace, never committed):
 ```
 cd ~/MSPixelPulse-Academy/media && ./setup.sh
 ```

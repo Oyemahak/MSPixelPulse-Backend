@@ -1,0 +1,17 @@
+{
+  "revision": "f3ff3571791e39611d31c381e3a41a3af07b4987",
+  "voices": ["af_heart", "af_bella", "af_sarah", "af_kore", "bf_emma"],
+  "voice": "af_heart",
+  "speed": 0.92,
+  "theme": "warm",
+  "brand": "Your academy name",
+  "python": ".venv/bin/python",
+  "model": "kokoro-model",
+  "cache": "work/tts-cache",
+  "pronunciation": "pronunciation.json",
+  "library": "../visual-assets",
+  "logo": "brand/logo.png",
+  "playwright": "/absolute/path/to/node_modules/playwright",
+  "chrome": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "whisper": "whisper-model/ggml-small.en.bin"
+}

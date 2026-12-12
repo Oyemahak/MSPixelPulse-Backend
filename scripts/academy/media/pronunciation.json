@@ -1,0 +1,10 @@
+{
+  "note": "Text substitutions applied before narration only. Captions always show the original wording.",
+  "replace": [
+    ["⌘", "Command"], ["⇧", "Shift"], ["⌥", "Option"], ["⌃", "Control"],
+    ["Cmd", "Command"],
+    ["Wi-Fi", "Wi-Fi"],
+    ["macOS", "mac O S"],
+    ["e-Transfer", "e-transfer"]
+  ]
+}
