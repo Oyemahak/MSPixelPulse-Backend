@@ -176,7 +176,8 @@ export function registerOperations(router, database, handle, users, delivery, dr
   write('patch', '/sessions/:id', (db, actor, req) => changeSession(db, actor, req.params.id, req.body));
   write('put', '/sessions/:id/attendance/:studentId', (db, actor, req) => recordAttendance(db, actor, req.params.id, req.params.studentId, req.body));
   registerTutorQuestions(router, database, handle, users, drive);
-  read('/payments', payments);
+  // The handler's third argument is the request, not a student filter.
+  read('/payments', (db, actor) => payments(db, actor));
   read('/session-payments', sessionPayments);
   write('put', '/session-payments/:sessionId/:studentId',
     (db, actor, req) => updateSessionPayment(db, actor, req.params.sessionId, req.params.studentId, req.body));

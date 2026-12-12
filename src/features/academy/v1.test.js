@@ -86,6 +86,8 @@ test('V1 tutoring workflows preserve access, payment history, and approved chang
   const ledger = (await (await request(student,'/operations/session-payments')).json()).sessions[0];
   assert.deepEqual([ledger.status,ledger.billed_cents,ledger.paid_cents,ledger.outstanding_cents],['partial',4500,2000,2500]);
   assert.equal((await (await request(other,'/operations/session-payments')).json()).sessions.length,0);
+  assert.equal((await request(student,'/operations/payments')).status,200);
+  assert.deepEqual(await (await request(other,'/operations/payments')).json(),[]);
   assert.equal((await request(student,paymentPath,'PUT',partial)).status,403);
   assert.equal((await request(admin,paymentPath,'PUT',{ id:randomUUID(),status:'paid',paidAt:'2025-11-28' })).status,200);
   assert.equal((await (await request(student,'/operations/session-payments')).json()).sessions[0].status,'paid');
