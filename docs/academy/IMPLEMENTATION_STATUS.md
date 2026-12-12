@@ -110,3 +110,23 @@ for earlier attempts.
 Digital Life Mastery uses a branded course header, visual lesson cards and
 icon cues in the featured PowerPoint walkthroughs. Staff uploads use the
 Academy file picker and the existing private Drive authorization path.
+
+## 11 December 2026 — Conversational Studio and friendly revision release
+
+Live in production:
+- Conversational Studio API and UI (migrations 023, 024), change cards with preview, edit, approve, restore; paired PowerPoint and slide preview replacement.
+- Visual lesson blocks: icons, diagram, shortcuts, summary, heading, link; fixed visual asset library.
+- Completion-only quiz feedback per course; 5–15 question quizzes; optional and archived homework.
+- Day 1 revision lesson rebuilt with visual blocks and a six-question friendly check (quiz version 2; version 1 retained).
+- Payments list route fixed.
+- Studio hourly request allowance raised from 8 to 30; daily USD 1 and monthly USD 10 caps unchanged.
+
+Not done / limits:
+- No raster image provider is configured; Studio produces structured visuals only.
+- No real Apple screenshots or Apple app artwork are included; lessons link to Apple's and Google's official guides.
+- Slide preview generation supports Latin text only.
+- Google Calendar is not connected (`calendar-status` reports not configured).
+- Lesson and module archiving, a visual Add Block menu, and module accent identities are not built.
+- Modules 2–11 keep their existing content; they have not been rewritten in the new visual style.
+- The backend still permits students to download the two Day 1 editable files; the student page no longer offers them.
+- The full student journey was exercised with disposable accounts on the local fixture, and view-only on production.

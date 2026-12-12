@@ -156,3 +156,22 @@ that filters archived materials whenever the file archive contains data. The pri
 release tools save the previous assignment copy, lesson instructions, and
 Drive file identifiers in restricted local backup files. Original teaching
 files stay in Drive. Check for subsequent edits before restoring a backup.
+
+## AI Course Studio (conversational) — December 2026
+
+Open **Academy → AI Course Studio**. Type what you want in plain words, for example "Make the Day 2 lesson more visual and add a short quiz".
+
+1. Studio replies and lists **change cards** (lesson update, visuals, quiz, presentation, rename, move, archive files, new module or course).
+2. Each card prepares a draft. Use the eye to preview, the pencil to edit, the arrows to regenerate, the bin to discard.
+3. **Approve** publishes that one change. Anything that replaces published content asks you to confirm first.
+4. **Restore previous** undoes an applied change. Student attempts and progress are never removed.
+
+Conversations are private to you and can be renamed or deleted from the left rail. Studio creates structured visuals (icons, diagrams, keyboard keys, step cards). It does not generate photographs or real screenshots.
+
+### Friendly quizzes and optional homework
+- **Course → Edit course details → What students see after a quiz**: "Friendly check" hides marks from students; scores are still saved for you. Digital Life Mastery uses the friendly check.
+- On any homework item, tick **Optional practice** so it never blocks the next lesson, or **Archive** to hide it from students. Earlier work is kept and Archive can be undone.
+- The next lesson opens when the student finishes the lesson's quiz. There is no pass mark.
+
+### Password help for a student
+There is no self-service "forgot password". In **Academy → Operations → the student's account**, create a one-use setup link (valid 24 hours) and send it to the student privately.
