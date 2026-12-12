@@ -249,7 +249,8 @@ test('the request counter is consulted before every request, redirect hops inclu
   let remaining = 2;
   const onRequest = () => { if (remaining <= 0) throw new FetchError('budget', 'budget'); remaining -= 1; };
   await failsWith(safeFetch(`${base()}/redirect-1`, { ...seams(), onRequest }), 'budget');
-  assert.equal(hits.length, 2);
+  // Only this test's own paths count: a late request from an earlier (timed-out) test may still arrive.
+  assert.deepEqual(hits.map((hit) => hit.url).filter((url) => ['/redirect-1', '/redirect-2', '/'].includes(url)), ['/redirect-1', '/redirect-2']);
 });
 
 test('unresolvable hosts and refused connections fail safely', async () => {

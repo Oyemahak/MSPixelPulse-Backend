@@ -63,9 +63,49 @@ test('a pattern with many wildcards cannot cause catastrophic backtracking', () 
   assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`);
 });
 
+test('many long wildcard rules against many long paths: matching is linear and bounded by a work budget (review finding on PR #30)', () => {
+  // 490 x "Disallow: /*aaaa...ab" against paths of 1,000 "a" characters: the old two-pointer matcher rescanned
+  // every path for every rule and needed several seconds for ten paths (String#indexOf is quadratic on this
+  // input as well). The audit passes a shared budget, so total synchronous work is capped whatever the input.
+  const robots = parseRobots(`User-agent: *\n${`Disallow: /*${'a'.repeat(499)}b\n`.repeat(490)}`);
+  const paths = Array.from({ length: 200 }, (_, index) => `/${'a'.repeat(1000)}${index}`);
+  let started = Date.now();
+  assert.equal(isPathAllowed(robots, paths[0], UA), true, 'no rule matches, so the path is allowed');
+  assert.ok(Date.now() - started < 1000, `one path took ${Date.now() - started} ms`);
+  const budget = { remaining: 3_000_000 };
+  started = Date.now();
+  const answers = paths.map((path) => isPathAllowed(robots, path, UA, budget));
+  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
+  assert.equal(answers[0], true);
+  assert.equal(answers.at(-1), false, 'once the budget is spent, paths are treated as not allowed');
+});
+
+test('very long paths are not matched rule by rule and count as not allowed', () => {
+  const robots = parseRobots('User-agent: *\nAllow: /');
+  assert.equal(isPathAllowed(robots, `/${'a'.repeat(5000)}`, UA), false);
+});
+
+test('the matcher agrees with a reference implementation on random patterns', () => {
+  const reference = (pattern, path) => {
+    const anchored = pattern.endsWith('$');
+    const body = anchored ? pattern.slice(0, -1) : pattern;
+    const source = body.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+    return new RegExp(`^${source}${anchored ? '$' : ''}`, 's').test(path);
+  };
+  const alphabet = ['a', 'b', '/', '*', '*', '$'];
+  let seed = 7;
+  const random = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const word = (length, chars) => Array.from({ length }, () => chars[random(chars.length)]).join('');
+  for (let round = 0; round < 5000; round += 1) {
+    const pattern = word(random(7), alphabet).replace(/\$(?!$)/g, '');
+    const path = word(random(9), ['a', 'b', '/']);
+    assert.equal(patternMatches(pattern, path), reference(pattern, path), `${pattern} vs ${path}`);
+  }
+});
+
 test('oversized input is bounded', () => {
   const robots = parseRobots(`User-agent: *\n${'Disallow: /x\n'.repeat(10_000)}Disallow: /${'y'.repeat(5000)}\n${'Sitemap: https://a.example.org/s.xml\n'.repeat(100)}`);
-  assert.ok(robots.groups[0].rules.length <= 2000);
+  assert.ok(robots.groups[0].rules.length <= 1000);
   assert.ok(robots.sitemaps.length <= 20);
   assert.ok(robots.groups[0].rules.every((rule) => rule.pattern.length <= 512));
   assert.doesNotThrow(() => parseRobots(null));

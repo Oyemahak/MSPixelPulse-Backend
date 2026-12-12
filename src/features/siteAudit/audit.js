@@ -21,6 +21,8 @@ export const AUDIT_LIMITS = Object.freeze({
   maxRedirects: 4,
   extraRequests: 12, // every request after the page fetch, redirect hops included
   linkSample: 6,
+  robotsCandidates: 40, // internal links checked against robots.txt while filling the sample
+  robotsMatchBudget: 3_000_000, // characters of robots.txt matching work for the sample (a few ms on a normal site)
   linkRequestMs: 5_000,
 });
 
@@ -181,8 +183,10 @@ export async function runAudit(input, options = {}) {
           state: 'ok',
           httpStatus: response.status,
           parsed,
-          blocksAll: !isPathAllowed(parsed, '/', '*') || !isPathAllowed(parsed, '/', 'Googlebot'),
-          blocksPage: !isPathAllowed(parsed, path, 'Googlebot'),
+          // Judged for the audited page only: a blocked root does not mean every page is blocked, and rules for
+          // Googlebot say nothing about other search engines (and the reverse).
+          blocksGoogle: !isPathAllowed(parsed, path, 'Googlebot'),
+          blocksOthers: !isPathAllowed(parsed, path, '*'),
           sitemaps: parsed.sitemaps.length,
         };
       } catch (error) {
@@ -238,11 +242,15 @@ export async function runAudit(input, options = {}) {
       if (!facts.links.internal.length) return { state: 'none' };
       // RFC 9309: a robots.txt that errors means "do not crawl"; an unreachable one is treated the same way here.
       if (robots.state === 'server_error' || robots.state === 'unreachable' || robots.state === 'not_checked') return { state: 'disallowed' };
-      const allowed = facts.links.internal.filter((href) => {
-        if (!robots.parsed) return true;
+      // Stop as soon as the sample is full and look at a bounded number of candidates, so robots.txt matching
+      // (synchronous work the time budget cannot interrupt) stays small whatever the page and robots.txt hold.
+      const allowed = [];
+      const matchBudget = { remaining: limits.robotsMatchBudget };
+      for (const href of facts.links.internal.slice(0, limits.robotsCandidates)) {
+        if (allowed.length >= limits.linkSample || matchBudget.remaining < 0) break;
         const url = new URL(href);
-        return isPathAllowed(robots.parsed, url.pathname + url.search, AUDIT_USER_AGENT);
-      });
+        if (!robots.parsed || isPathAllowed(robots.parsed, url.pathname + url.search, AUDIT_USER_AGENT, matchBudget)) allowed.push(href);
+      }
       if (!allowed.length) return { state: 'disallowed' };
       // Keep three requests in reserve for the sitemap, which runs alongside.
       const sampleSize = Math.max(0, Math.min(limits.linkSample, allowed.length, extra.remaining - 3));

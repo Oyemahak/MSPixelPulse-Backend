@@ -5,10 +5,11 @@
 // Public and unauthenticated, so every layer is defensive: per-IP rate limit, honeypot, per-host cooldown,
 // concurrency cap, strict URL/address policy (netGuard + safeFetch), and generic error messages. The report
 // contains findings only; fetched HTML is never returned or logged.
+import net from 'node:net';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { AuditError, runAudit } from './audit.js';
-import { AuditInputError, normalizeAuditUrl } from './netGuard.js';
+import { AuditInputError, ipv6Groups, normalizeAuditUrl } from './netGuard.js';
 import { createAuditGuards } from './guards.js';
 
 const STATUS_BY_CODE = {
@@ -19,6 +20,20 @@ const STATUS_BY_CODE = {
   insecure_redirect: 422,
   not_html: 422,
 };
+
+/**
+ * Rate-limit key for a visitor address. IPv4 addresses are used as they are; an IPv6 visitor is keyed by its
+ * /64 network, because one household or server is usually handed a whole /64 and could otherwise rotate
+ * addresses to escape the limit. express-rate-limit 7 keys by the full address, hence this key generator.
+ */
+export function rateLimitKey(ip) {
+  const address = String(ip || '').replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '');
+  if (net.isIPv6(address)) {
+    const groups = ipv6Groups(address.split('%')[0]);
+    if (groups) return `${groups.slice(0, 4).map((group) => group.toString(16)).join(':')}::/64`;
+  }
+  return address || 'unknown';
+}
 
 /**
  * @param {object} [options]
@@ -40,6 +55,7 @@ export function createSiteAuditRouter(options = {}) {
     limit: options.rateLimit?.limit ?? 6,
     standardHeaders: 'draft-7',
     legacyHeaders: false,
+    keyGenerator: (req) => rateLimitKey(req.ip),
     handler: (req, res) => {
       const resetTime = req.rateLimit?.resetTime instanceof Date ? req.rateLimit.resetTime.getTime() : Date.now() + 60_000;
       res.status(429).json({

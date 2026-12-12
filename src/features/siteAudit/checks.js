@@ -275,8 +275,9 @@ export function buildChecks({ page, facts, extras = {} }) {
   else if (robots.state === 'unreachable') set('robots_txt', 'not_measured', 'robots.txt could not be fetched, so it was not checked.');
   else if (robots.state === 'missing') set('robots_txt', 'info', 'No robots.txt file was found. Search engines crawl everything by default, so this is not an error.');
   else if (robots.state === 'server_error') set('robots_txt', 'warn', `robots.txt answered with a server error (${robots.httpStatus}). Crawlers may pause crawling the site until it works.`);
-  else if (robots.blocksAll) set('robots_txt', 'fail', 'robots.txt tells all search engines not to crawl any page of this site.');
-  else if (robots.blocksPage) set('robots_txt', 'fail', 'robots.txt tells Google not to crawl this page.');
+  else if (robots.blocksGoogle && robots.blocksOthers) set('robots_txt', 'fail', 'robots.txt tells search engines, Google included, not to crawl this page.');
+  else if (robots.blocksGoogle) set('robots_txt', 'fail', 'robots.txt tells Google not to crawl this page.');
+  else if (robots.blocksOthers) set('robots_txt', 'warn', 'robots.txt allows Google to crawl this page but its general rules (User-agent: *) block other crawlers, such as Bing, from it.');
   else set('robots_txt', 'pass', `robots.txt allows search engines to crawl this page${robots.sitemaps ? ` and lists ${plural(robots.sitemaps, 'sitemap')}` : '. It does not list a sitemap'}.`);
 
   const sitemap = extras.sitemap;

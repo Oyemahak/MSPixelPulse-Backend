@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import express from 'express';
-import productionRouter, { createSiteAuditRouter } from './routes.js';
+import productionRouter, { createSiteAuditRouter, rateLimitKey } from './routes.js';
 import { AUDIT_USER_AGENT } from './safeFetch.js';
 import { isPublicAddress } from './netGuard.js';
 import { STATUSES } from './checks.js';
@@ -42,6 +42,21 @@ const sites = {
     if (path === '/robots.txt') return text(res, 'User-agent: MSPixelPulseSiteAudit\nDisallow: /\n\nUser-agent: *\nAllow: /\n');
     return html(res, 'missing', 404);
   },
+  'root-blocked.com': (req, res) => {
+    const path = req.url.split('?')[0];
+    if (path === '/public') return html(res, fixture('good.html'));
+    if (path === '/robots.txt') return text(res, 'User-agent: *\nDisallow: /\nAllow: /public\n');
+    return html(res, 'missing', 404);
+  },
+  'hostile-robots.com': (req, res) => {
+    const path = req.url.split('?')[0];
+    if (path === '/') {
+      const links = Array.from({ length: 200 }, (_, index) => `<a href="/${'a'.repeat(1000)}${index}">Page ${index}</a>`).join('');
+      return html(res, `<!doctype html><html lang="en"><head><title>Hostile robots fixture page</title></head><body><h1>Links</h1>${links}</body></html>`);
+    }
+    if (path === '/robots.txt') return text(res, `User-agent: *\n${`Disallow: /*${'a'.repeat(499)}b\n`.repeat(490)}`);
+    return html(res, '<html><title>Page</title></html>');
+  },
   'pdf-site.com': (req, res) => { res.writeHead(200, { 'content-type': 'application/pdf' }); res.end('%PDF-1.7 SECRET-PDF-BODY'); },
   'slow-site.com': () => {},
   'to-metadata.com': (req, res) => { res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data/iam/security-credentials/' }); res.end(); },
@@ -76,10 +91,12 @@ async function serve(router) {
   await new Promise((done) => server.once('listening', done));
   servers.push(server);
   const url = `http://127.0.0.1:${server.address().port}/api/public/site-audit`;
-  return async (body) => {
+  const call = async (body) => {
     const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { status: response.status, headers: response.headers, raw: await response.clone().text(), json: await response.json() };
   };
+  call.endpoint = url;
+  return call;
 }
 
 let audit; // router with test seams
@@ -173,6 +190,24 @@ test('a site that disallows this tool in robots.txt gets no link sampling', asyn
   assert.equal(links.status, 'not_measured');
   assert.match(links.finding, /robots\.txt asks automated tools not to request/);
   assert.ok(!hits.some((hit) => ['/menu', '/about', '/contact', '/cart'].includes(hit.url)));
+});
+
+test('a robots.txt that blocks the root but allows the audited page is not reported as blocking the site', async () => {
+  const { status, json } = await audit({ url: `http://root-blocked.com:${sitePort}/public` });
+  assert.equal(status, 200);
+  const robots = json.report.checks.find((check) => check.id === 'robots_txt');
+  assert.equal(robots.status, 'pass', robots.finding);
+});
+
+test('a hostile robots.txt and a page full of long links cannot stall the audit', async () => {
+  hits = [];
+  const started = Date.now();
+  const { status, json } = await audit({ url: `http://hostile-robots.com:${sitePort}/` });
+  assert.equal(status, 200);
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+  const links = json.report.checks.find((check) => check.id === 'broken_links');
+  assert.equal(links.status, 'pass', links.finding);
+  assert.ok(hits.length <= 13, `saw ${hits.length} requests`);
 });
 
 test('bare domains, honeypot and bad bodies', async () => {
@@ -275,9 +310,11 @@ test('the same host cannot be audited twice in quick succession', async () => {
 });
 
 test('concurrent audits are capped', async () => {
-  const capped = await serve(createSiteAuditRouter({ fetchOptions: fetchOptions(), rateLimit: { limit: 1000 }, guards: { cooldownMs: 0, maxConcurrent: 1 }, limits: { requestMs: 400, totalMs: 1200 } }));
+  const capped = await serve(createSiteAuditRouter({ fetchOptions: fetchOptions(), rateLimit: { limit: 1000 }, guards: { cooldownMs: 0, maxConcurrent: 1 }, limits: { requestMs: 1500, totalMs: 3000 } }));
+  hits = [];
   const first = capped({ url: `http://slow-site.com:${sitePort}/` });
-  await new Promise((done) => setTimeout(done, 100));
+  // Wait until the first audit is really in flight (it has reached the slow site), not for a fixed delay.
+  while (!hits.some((hit) => hit.host === 'slow-site.com')) await new Promise((done) => setTimeout(done, 10));
   const second = await capped({ url: `http://good-site.com:${sitePort}/` });
   assert.equal(second.status, 503);
   assert.equal(second.json.code, 'busy');
@@ -294,4 +331,20 @@ test('the default router allows six audits per ten minutes per IP', async () => 
   assert.equal(refused.json.code, 'rate_limited');
   assert.ok(refused.json.retryAfterSeconds > 0 && refused.json.retryAfterSeconds <= 600);
   assert.match(refused.json.error, /wait a few minutes/);
+});
+
+test('rate-limit keys: IPv4 as is, IPv6 by /64 network', () => {
+  assert.equal(rateLimitKey('203.0.113.9'), '203.0.113.9');
+  assert.equal(rateLimitKey('::ffff:203.0.113.9'), '203.0.113.9');
+  assert.equal(rateLimitKey('2001:db8:1:2::1'), rateLimitKey('2001:db8:1:2:ffff:ffff:ffff:ffff'));
+  assert.notEqual(rateLimitKey('2001:db8:1:2::1'), rateLimitKey('2001:db8:1:3::1'));
+  assert.equal(rateLimitKey(undefined), 'unknown');
+});
+
+test('visitors rotating addresses inside one IPv6 /64 share one rate limit', async () => {
+  const limited = await serve(createSiteAuditRouter({ rateLimit: { limit: 2 } }));
+  const url = limited.endpoint;
+  const post = (ip) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify({ url: 'http://127.0.0.1/' }) }).then((response) => response.status);
+  assert.deepEqual([await post('2001:db8:1:2::1'), await post('2001:db8:1:2::2'), await post('2001:db8:1:2::3')], [400, 400, 429]);
+  assert.equal(await post('2001:db8:9:9::1'), 400, 'a different network has its own limit');
 });

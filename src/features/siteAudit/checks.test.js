@@ -12,7 +12,7 @@ const page = (overrides = {}) => ({
 });
 const goodExtras = {
   httpProbe: { outcome: 'redirects' },
-  robots: { state: 'ok', blocksAll: false, blocksPage: false, sitemaps: 1 },
+  robots: { state: 'ok', blocksGoogle: false, blocksOthers: false, sitemaps: 1 },
   sitemap: { state: 'found', declared: true, kind: 'urlset', entries: 12, partial: false },
   favicon: null,
   links: { state: 'sampled', checked: 4, broken: [] },
@@ -143,8 +143,11 @@ test('error pages report the status and do not judge the content', () => {
 
 test('robots.txt and sitemap outcomes', () => {
   const run = (extras) => byId(buildChecks({ page: page(), facts: null, extras }));
-  assert.equal(run({ robots: { state: 'ok', blocksAll: true } }).robots_txt.status, 'fail');
-  assert.equal(run({ robots: { state: 'ok', blocksPage: true } }).robots_txt.status, 'fail');
+  assert.equal(run({ robots: { state: 'ok', blocksGoogle: true, blocksOthers: true } }).robots_txt.status, 'fail');
+  assert.equal(run({ robots: { state: 'ok', blocksGoogle: true, blocksOthers: false } }).robots_txt.status, 'fail');
+  assert.match(run({ robots: { state: 'ok', blocksGoogle: true } }).robots_txt.finding, /Google not to crawl this page/);
+  assert.equal(run({ robots: { state: 'ok', blocksGoogle: false, blocksOthers: true } }).robots_txt.status, 'warn');
+  assert.doesNotMatch(run({ robots: { state: 'ok', blocksOthers: true } }).robots_txt.finding, /any page|all search engines/);
   assert.equal(run({ robots: { state: 'ok', sitemaps: 0 } }).robots_txt.status, 'pass');
   assert.equal(run({ robots: { state: 'missing' } }).robots_txt.status, 'info');
   assert.equal(run({ robots: { state: 'server_error', httpStatus: 503 } }).robots_txt.status, 'warn');
