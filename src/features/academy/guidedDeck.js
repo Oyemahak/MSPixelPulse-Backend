@@ -192,7 +192,7 @@ const layouts = {
       box = { x: box.x + (box.w - size.w * scale) / 2, y: box.y + (box.h - size.h * scale) / 2, w: size.w * scale, h: size.h * scale };
       s.img(d.image, box.x, box.y, box.w, box.h);
     }
-    s.text(x + pad, y + h - 46, w - pad * 2, 34, d.art ? 'Illustration' : 'Real screenshot from a Mac', { size: 16, color: c.muted });
+    s.text(x + pad, y + h - 46, w - pad * 2, 34, d.art || d.drawn ? 'Illustration' : 'Real screenshot from a Mac', { size: 16, color: c.muted });
     (d.marks ?? []).forEach((mark, index) => {
       const spot = mark.at ? anchors[mark.at] : null;
       if (mark.at && !spot) return;
@@ -287,7 +287,8 @@ export function validatedDeck(input, has = () => true) {
     } : null);
     if (layout === 'cover') return { ...base, kicker: clean(slide.kicker, 40), icons: list(slide.icons, 4, (key) => icon(key, null)), ...(icon(slide.image, null) ? { image: slide.image } : {}) };
     if (layout === 'picture') {
-      const picture = deckArt.includes(slide.art) ? { art: slide.art } : icon(slide.image, null) ? { image: slide.image } : null;
+      // drawn: the picture is a drawing made for teaching, not a screenshot, and is labelled as one.
+      const picture = deckArt.includes(slide.art) ? { art: slide.art } : icon(slide.image, null) ? { image: slide.image, ...(slide.drawn === true ? { drawn: true } : {}) } : null;
       if (!picture) return null;
       const number = (value) => Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
       return { ...base, ...picture, marks: list(slide.marks, 5, (mark) => clean(mark?.at, 20) ? { at: clean(mark.at, 20) } : { x: number(mark?.x), y: number(mark?.y), w: number(mark?.w), h: number(mark?.h) }),

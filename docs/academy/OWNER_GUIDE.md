@@ -235,12 +235,15 @@ For each lesson, after you have taught it and its slides exist:
 2. **Plan the scenes** (run in `~/MSPixelPulse-Academy/media`):
    `node pipeline/plan-from-deck.mjs ../lessons/day-02/deck.json ../lessons/day-02/narration.json "../lessons/day-02/<name>-slides.pdf" --use-notes`
 3. **Build the video:** `node pipeline/build-lesson-video.mjs ../lessons/day-02/video/scenes.json ../lessons/day-02/video`
-   This writes `-video.mp4` (1920×1080), `-video-tall.mp4` (for phones held upright), `-captions.vtt`, `-poster.jpg`, `-poster-tall.jpg`, `chapters.json` and `manifest.json`. Narration and frames are cached, so a rerun after a small wording change is quick.
+   This writes `-video.mp4` (1920×1080), `-video-tall.mp4` (for phones held upright), `-captions.vtt`, `-chapters.vtt`, `-poster.jpg`, `-poster-tall.jpg`, `chapters.json` and `manifest.json`. Captions are timed from the voice itself. Narration and frames are cached, so a rerun after a small wording change is quick.
+   Run `node pipeline/check-safe-area.mjs ../lessons/day-02/video/scenes.json` too: it fails if anything to read sits in the bottom of the picture, where a phone's own full-screen captions appear.
 4. **Watch and listen to it** before uploading. Correct a mispronounced word in `media/pronunciation.json`.
 5. **Upload it** (asks for your staff sign-in; nothing is saved):
    `node scripts/academy/media/upload-lesson-video.mjs <courseId> <lessonId> ~/MSPixelPulse-Academy/lessons/day-02/video`
    Each file goes straight to private Drive storage, replaces the lesson's older version (which stays in the file archive) and is checked for playback. You can also upload the same files by hand in **Materials → Upload**; the file-name endings are what matter.
 6. Check the lesson in **Student view**, then **Release to students**.
+
+**What the student sees.** On a computer or a phone held sideways, the wide video at the full width of the lesson; on a phone held upright, the tall video. Turning the phone switches between them at the same moment. The player has the familiar controls (play, position with chapter marks, sound, chapters, captions, speed, full screen), which fade while watching. Captions are on by default and sit in their own strip under the picture, so they never cover it; in an iPhone's own full-screen player Apple shows them over the bottom of the picture, which is why that area is kept clear. An upright phone shows a small, closable "Want a bigger view? Turn your phone sideways." tip once.
 
 The course and lesson ids are in the address bar of the lesson page (`course=…&lesson=…`). Videos may be up to 300 MB. Students cannot download the video; it plays from a temporary private address that stops working if the lesson is held, the file is archived or the student's enrolment ends. The place where a student stopped, and whether they prefer video or slides, is remembered in their browser on that device.
 

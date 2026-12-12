@@ -104,16 +104,18 @@ test('a guided course gives students one slide preview, hides drafts, remembers 
   // The lesson's revision video, captions and poster reach the student; the video only through a private stream link.
   const video = await file(first.id, 'Day 1-video.mp4', 'video/mp4'), tall = await file(first.id, 'Day 1-video-tall.mp4', 'video/mp4');
   const captions = await file(first.id, 'Day 1-captions.vtt', 'text/vtt'), poster = await file(first.id, 'Day 1-poster.jpg', 'image/jpeg');
+  const chapters = await file(first.id, 'Day 1-chapters.vtt', 'text/vtt');
   const clip = await file(first.id, 'Class recording.mp4', 'video/mp4');
   await db.query('UPDATE academy.materials SET size_bytes=5000000 WHERE id=$1', [video]);
   const roles = Object.fromEntries((await call(student, materials)).body.materials.map(({ id, role, presentation }) => [role ?? (presentation ? 'slides' : 'other'), id]));
-  assert.deepEqual(roles, { slides: preview, video, 'video-tall': tall, captions, poster });
+  assert.deepEqual(roles, { slides: preview, video, 'video-tall': tall, captions, chapters, poster });
   assert.equal((await call(student, `${materials}/${captions}/preview`)).status, 200);
+  assert.equal((await call(student, `${materials}/${chapters}/preview`)).status, 200);
   assert.equal((await call(student, `${materials}/${poster}/preview`)).status, 200);
-  for (const [id, mode] of [[video, 'download'], [video, 'preview'], [captions, 'download'], [clip, 'preview']]) {
+  for (const [id, mode] of [[video, 'download'], [video, 'preview'], [captions, 'download'], [chapters, 'download'], [clip, 'preview']]) {
     assert.equal((await call(student, `${materials}/${id}/${mode}`)).status, 404, `${mode} must be refused`);
   }
-  for (const id of [deck, notes, clip, captions]) assert.equal((await call(student, `${materials}/${id}/stream`, 'POST', {})).status, 404);
+  for (const id of [deck, notes, clip, captions, chapters]) assert.equal((await call(student, `${materials}/${id}/stream`, 'POST', {})).status, 404);
   assert.equal((await call(tutor, `${materials}/${clip}/stream`, 'POST', {})).status, 200);
   const link = (await call(student, `${materials}/${video}/stream`, 'POST', {})).body;
   assert.match(link.path, /^\/academy\/media\/[\w.-]+$/);
@@ -135,7 +137,7 @@ test('a guided course gives students one slide preview, hides drafts, remembers 
   assert.equal((await media('bytes=0-')).status, 404);
   await call(tutor, `${base}/lessons/${first.id}/release`, 'PUT', { released: true });
   assert.equal((await media('bytes=0-99')).status, 206);
-  await db.query('UPDATE academy.materials SET archived_at=now() WHERE id=ANY($1)', [[video, tall, captions, poster, clip]]);
+  await db.query('UPDATE academy.materials SET archived_at=now() WHERE id=ANY($1)', [[video, tall, captions, chapters, poster, clip]]);
   assert.equal((await media('bytes=0-99')).status, 404);
   assert.equal((await call(tutor, `${base}/lessons/${first.id}/media-plan`)).status, 404);
   assert.equal((await call(student, `${base}/lessons/${first.id}/media-plan`)).status, 403);

@@ -2,7 +2,7 @@
 //
 //   node scripts/academy/media/upload-lesson-video.mjs <courseId> <lessonId> <folder> [--dry-run] [--force]
 //
-// The folder holds files whose names end in -video.mp4, -video-tall.mp4, -captions.vtt, -poster.jpg and -poster-tall.jpg.
+// The folder holds files whose names end in -video.mp4, -video-tall.mp4, -captions.vtt, -chapters.vtt, -poster.jpg and -poster-tall.jpg.
 // Each file goes straight to private Drive storage and replaces the lesson's current file of the same kind; the older
 // version stays in the lesson's archive. A file that is already there with the same name and size is skipped.
 // Sign-in: see staff-api.mjs. ACADEMY_API chooses the server (default: the live Academy).
@@ -13,7 +13,7 @@ import { api, request, signIn } from './staff-api.mjs';
 
 const kinds = [
   ['video', /-video\.mp4$/i, 'video/mp4'], ['video-tall', /-video-tall\.mp4$/i, 'video/mp4'],
-  ['captions', /-captions\.vtt$/i, 'text/vtt'], ['poster', /-poster\.jpe?g$/i, 'image/jpeg'], ['poster-tall', /-poster-tall\.jpe?g$/i, 'image/jpeg'],
+  ['captions', /-captions\.vtt$/i, 'text/vtt'], ['chapters', /-chapters\.vtt$/i, 'text/vtt'], ['poster', /-poster\.jpe?g$/i, 'image/jpeg'], ['poster-tall', /-poster-tall\.jpe?g$/i, 'image/jpeg'],
 ];
 const flags = process.argv.slice(2).filter((value) => value.startsWith('--'));
 const [courseId, lessonId, folder] = process.argv.slice(2).filter((value) => !value.startsWith('--'));
@@ -37,7 +37,7 @@ for (const file of files) {
   const limit = (file.mimeType === 'video/mp4' ? 300 : 50) * 1024 * 1024;
   if (!file.bytes.length || file.bytes.length > limit) throw new Error(file.name + ' is ' + megabytes(file.bytes.length) + '; the limit is ' + megabytes(limit) + '.');
   if (file.mimeType === 'video/mp4' && file.bytes.subarray(4, 8).toString() !== 'ftyp') throw new Error(file.name + ' is not an MP4 file.');
-  if (file.kind === 'captions' && !file.bytes.subarray(0, 12).toString().includes('WEBVTT')) throw new Error(file.name + ' is not a WebVTT captions file.');
+  if (['captions', 'chapters'].includes(file.kind) && !file.bytes.subarray(0, 12).toString().includes('WEBVTT')) throw new Error(file.name + ' is not a WebVTT captions file.');
   console.log('Found ' + file.kind.padEnd(11) + megabytes(file.bytes.length).padStart(9) + '  ' + file.name);
 }
 if (dryRun) {
