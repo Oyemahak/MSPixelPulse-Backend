@@ -1,6 +1,7 @@
 // The Academy visual asset library. Lesson blocks, diagrams and quiz choices refer to these keys,
 // and the portal draws each one from an icon set that is bundled with the app. Nothing is downloaded
-// at view time and no third-party artwork is stored in the course database.
+// at view time. A tutor may also add a private picture for a key (see guidedLearning.js); those pictures
+// are stored privately and shown only to signed-in Academy members, never bundled with the public site.
 //
 // source: 'brand' entries are the company's own published mark (Simple Icons collection) shown in a
 // neutral tile to identify the product being taught. 'symbol' entries are Academy instructional
@@ -12,6 +13,7 @@ const entries = [
   // Apple devices and system features
   ['mac', 'Mac', 'MacBook', 'macOS', 'device', symbol],
   ['iphone', 'iPhone', 'iPhone', 'iOS', 'device', symbol],
+  ['iphone-mirroring', 'iPhone Mirroring', 'iPhone Mirroring', 'macOS', 'apple', symbol],
   ['ipad', 'iPad', 'iPad', 'iPadOS', 'device', symbol],
   ['apple', 'Apple', 'Apple', 'Apple', 'brand', brand],
   ['finder', 'Finder', 'Finder', 'macOS', 'apple', symbol],

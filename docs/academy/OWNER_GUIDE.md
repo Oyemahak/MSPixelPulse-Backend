@@ -175,3 +175,54 @@ Conversations are private to you and can be renamed or deleted from the left rai
 
 ### Password help for a student
 There is no self-service "forgot password". In **Academy → Operations → the student's account**, create a one-use setup link (valid 24 hours) and send it to the student privately.
+
+## Guided Learning — December 2026
+
+Guided Learning is a simple student experience for beginner courses: **Learn → Quick Quiz → Completed**. Digital Life Mastery uses it. Switch it on for any course in **Course → Manage → Edit course details → Student experience**.
+
+What the student sees in a guided course:
+- A short welcome ("Welcome back, <first name>!"), then the presentation, opened automatically.
+- **Back · Slide 3 of 16 · Next** directly under the slide. The slide is remembered, so the student can sign out and continue later.
+- On the last slide, **Ready for my quiz**. The quiz shows one question at a time with **Check My Answer** and a kind explanation. No marks are shown.
+- A celebration, an optional two-question feedback card, and either **Start my next lesson** or "Your next lesson is coming soon."
+
+What the student no longer sees: downloads, the PowerPoint, PDF notes, source documents, optional practice, written homework and external links. These stay in **Materials** for staff. The server refuses student requests for them; hiding is not only on the page. Viewing slides in a browser cannot stop someone taking a screenshot.
+
+### Release a lesson
+New lessons in a guided course are **drafts**. A draft is invisible to students, including its title.
+1. Open the lesson. A **Draft** tag sits beside the title.
+2. Use **Student view** to walk through it exactly as the student will. Nothing in the preview is saved.
+3. Choose **Release to students**. Choose **Hold as draft** to make it private again.
+
+A released lesson opens for a student as soon as they have finished the quiz of the lesson before it. No written work, minimum score or tutor grading is involved.
+
+### Words shown to the student
+- **Edit lesson → Lesson instructions**: a first line of up to 160 characters appears under the welcome.
+- **Edit lesson → Completion message**: shown under "You did it!", for example "You've completed your first MacBook lesson."
+
+### Create the next lesson after a class
+Lessons follow what you actually taught. Do not release a lesson you have not taught and checked.
+
+**With AI Course Studio (uses Claude credits):**
+1. Open **AI Studio** from the course and type what you taught, for example: "Today my student learned how to write an email in Mail and attach a photo. Create Day 2 as a guided lesson."
+2. Studio prepares one **Guided lesson** card with the slide plan and 5–8 quiz questions. Preview it, edit slide titles and questions, or regenerate.
+3. **Approve** creates the editable PowerPoint, the matching slide preview and the quiz together as a draft lesson. Approving twice does not create a second copy.
+4. Open the draft lesson, check it in **Student view**, then **Release to students**.
+
+You may leave the student's name out of the request; the welcome adds it.
+
+**Without AI (no credits used):**
+1. Copy `lessons/day-01/deck.json` in the private Academy workspace and edit the slide plan.
+2. Build it: `node scripts/academy/build-guided-deck.mjs <plan.json> <pictures-folder> <output-folder>`. This writes the PowerPoint and the `-slides.pdf` preview.
+3. In the lesson's **Materials**, upload the PowerPoint, then upload the preview as its slide preview. Add the quiz in **Quizzes**.
+
+Slide layouts: `cover`, `places`, `picture`, `steps`, `shortcut`, `compare`, `flow`, `summary`. A `picture` slide uses a real screenshot (labelled "Real screenshot from a Mac") or a built-in illustration (labelled "Illustration"). Never use a screenshot that shows personal files, accounts or messages.
+
+### Picture library
+Real app icons and other pictures are stored privately in the Academy database, not in the public website. An administrator adds one with `PUT /api/academy/assets/images/<key>` (`png`: the full picture up to 256 KB; `thumb`: a small copy up to 64 KB). Pictures with a small copy appear in lessons and quiz answers; all pictures are available when Studio builds slides. Quiz answers can use any library key as their icon (**Apps and devices** in the quiz builder).
+
+### Student feedback
+**Course → Manage → Student feedback** lists what students chose to share after a lesson. It is optional, private to the assigned tutor and administrators, and is never sent to an AI service.
+
+### Classes
+A class with confirmed attendance reads **Completed** (or **Missed** when everyone was absent). The scheduled record itself is unchanged; attendance is the audited source.

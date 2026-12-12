@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { academyRichField, httpsAcademyUrl } from './richText.js';
 import { progressionModes } from './progression.js';
 
-const columns = 'c.id, c.title, c.slug, c.status, c.quiz_feedback AS "quizFeedback", c.description, c.description_html AS "descriptionHtml", c.visibility, c.cover_url AS "coverUrl", c.require_all_lessons AS "requireAllLessons", c.require_all_assignments AS "requireAllAssignments", c.certificate_enabled AS "certificateEnabled", c.progression_mode AS "progressionMode"';
+const columns = 'c.id, c.title, c.slug, c.status, c.quiz_feedback AS "quizFeedback", c.learning_mode AS "learningMode", c.description, c.description_html AS "descriptionHtml", c.visibility, c.cover_url AS "coverUrl", c.require_all_lessons AS "requireAllLessons", c.require_all_assignments AS "requireAllAssignments", c.certificate_enabled AS "certificateEnabled", c.progression_mode AS "progressionMode"';
 const assignedTutor = 'EXISTS (SELECT 1 FROM academy.course_tutors t WHERE t.course_id = c.id AND t.user_id = $1)';
 const manages = `(c.created_by = $1 OR ${assignedTutor})`;
 
@@ -136,6 +136,8 @@ export async function updateCourse(db, actor, courseId, input) {
   if (mode !== undefined && !progressionModes.includes(mode)) throw new AcademyError(400, 'Choose a valid learning progression rule.');
   const quizFeedback = input?.quizFeedback;
   if (quizFeedback !== undefined && !['scored', 'completion'].includes(quizFeedback)) throw new AcademyError(400, 'Choose how quiz results are shown.');
+  const learningMode = input?.learningMode;
+  if (learningMode !== undefined && !['standard', 'guided'].includes(learningMode)) throw new AcademyError(400, 'Choose a learning experience.');
   if (input?.coverUrl && !cover) throw new AcademyError(400, 'Use a complete HTTPS cover image address.');
   if (!['public', 'private'].includes(input.visibility)) throw new AcademyError(400, 'Choose a valid course visibility.');
   return transaction(db, async client => {
@@ -144,11 +146,12 @@ export async function updateCourse(db, actor, courseId, input) {
       `UPDATE academy.courses c SET title=$1,slug=$2,description=$3,description_html=$4,visibility=$5,
        cover_url=CASE WHEN $7 THEN $8 ELSE cover_url END,require_all_lessons=coalesce($9,require_all_lessons),
        require_all_assignments=coalesce($10,require_all_assignments),certificate_enabled=coalesce($11,certificate_enabled),
-       progression_mode=coalesce($12,progression_mode),quiz_feedback=coalesce($13,quiz_feedback)
+       progression_mode=coalesce($12,progression_mode),quiz_feedback=coalesce($13,quiz_feedback),
+       learning_mode=coalesce($14,learning_mode)
        WHERE id=$6 RETURNING ${columns}`,
       [title, slug, description.text, description.html, input.visibility, courseId, Object.hasOwn(input,'coverUrl'), cover,
         ...['requireAllLessons','requireAllAssignments','certificateEnabled'].map((key) => typeof input[key] === 'boolean' ? input[key] : null),
-        mode ?? null, quizFeedback ?? null],
+        mode ?? null, quizFeedback ?? null, learningMode ?? null],
     );
     await audit(client, actor, 'course.updated', courseId);
     return course;
@@ -160,8 +163,9 @@ export async function duplicateCourse(db, actor, courseId) {
     const original = await requireCourse(client, actor, courseId, { edit: true, lock: true });
     const { rows: [course] } = await client.query(
       `INSERT INTO academy.courses AS c(title,slug,description,description_html,estimated_minutes,cover_url,
-        require_all_lessons,require_all_assignments,certificate_enabled,created_by,progression_mode)
-      SELECT $2,$3,description,description_html,estimated_minutes,cover_url,require_all_lessons,require_all_assignments,certificate_enabled,$4,progression_mode
+        require_all_lessons,require_all_assignments,certificate_enabled,created_by,progression_mode,learning_mode,quiz_feedback)
+      SELECT $2,$3,description,description_html,estimated_minutes,cover_url,require_all_lessons,require_all_assignments,certificate_enabled,$4,progression_mode,
+        learning_mode,quiz_feedback
       FROM academy.courses WHERE id=$1 RETURNING ${columns}`,
       [courseId, original.title.slice(0, 153) + ' · Copy', original.slug.slice(0, 143).replace(/-$/, '') + '-copy-' + randomUUID().slice(0, 8), actor.id]);
     const { rows: modules } = await client.query('SELECT * FROM academy.modules WHERE course_id=$1 ORDER BY position', [courseId]);
@@ -173,8 +177,9 @@ export async function duplicateCourse(db, actor, courseId) {
       const { rows: lessons } = await client.query('SELECT * FROM academy.lessons WHERE module_id=$1', [module.id]);
       for (const lesson of lessons) {
         const { rows: [copy] } = await client.query(
-          'INSERT INTO academy.lessons(module_id,position,title,instructions,instructions_html) VALUES($1,$2,$3,$4,$5) RETURNING id',
-          [unit.id,lesson.position,lesson.title,lesson.instructions,lesson.instructions_html]);
+          `INSERT INTO academy.lessons(module_id,position,title,instructions,instructions_html,released,completion_message)
+           VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+          [unit.id,lesson.position,lesson.title,lesson.instructions,lesson.instructions_html,lesson.released,lesson.completion_message]);
         lessonsById.set(lesson.id,copy.id);
         await client.query(`INSERT INTO academy.lesson_teaching_notes(lesson_id,notes,criteria,quiz,revision_script)
           SELECT $2,notes,criteria,quiz,revision_script FROM academy.lesson_teaching_notes WHERE lesson_id=$1`, [lesson.id,copy.id]);

@@ -70,7 +70,9 @@ export async function studentProgression(client, course, studentId) {
         ) latest ON true
         WHERE a.lesson_id=l.id AND a.course_id=m.course_id AND a.archived_at IS NULL
       ) a ON true
-      WHERE m.course_id=$1 ORDER BY m.position,l.position`, [course.id, studentId, course.quizFeedback === 'completion']);
+      WHERE m.course_id=$1 AND l.released ORDER BY m.position,l.position`, [course.id, studentId, course.quizFeedback === 'completion']);
+  // Guided courses show students one quiz per lesson; written work stays with staff.
+  if (course.learningMode === 'guided') for (const row of rows) row.homework = row.homework.filter(({ hasQuiz }) => hasQuiz);
   return progressionAccess(rows, course.progressionMode);
 }
 
@@ -79,14 +81,22 @@ export async function completeSubmittedLesson(client, course, lessonId, studentI
   await client.query(`INSERT INTO academy.lesson_progress(lesson_id,user_id)
     SELECT $2,$3 WHERE NOT EXISTS (
       SELECT 1 FROM academy.assignments a WHERE a.course_id=$1 AND a.lesson_id=$2
-        AND a.archived_at IS NULL AND NOT a.optional AND NOT EXISTS (
+        AND a.archived_at IS NULL AND NOT a.optional
+        AND (NOT $4 OR EXISTS (SELECT 1 FROM academy.assignment_quiz_versions q WHERE q.assignment_id=a.id))
+        AND NOT EXISTS (
         SELECT 1 FROM academy.assignment_attempts p WHERE p.assignment_id=a.id AND p.student_id=$3
       )
-    ) ON CONFLICT DO NOTHING`, [course.id, lessonId, studentId]);
+    ) ON CONFLICT DO NOTHING`, [course.id, lessonId, studentId, course.learningMode === 'guided']);
 }
 
 export async function requireLessonProgression(client, actor, course, lessonId) {
-  if (actor.role !== 'student' || !lessonId || course.progressionMode === 'free') return;
+  if (actor.role !== 'student' || !lessonId) return;
+  if (course.progressionMode === 'free') {
+    // Draft lessons stay private to staff whatever the progression rule.
+    const { rows: [lesson] } = await client.query('SELECT released FROM academy.lessons WHERE id=$1', [lessonId]);
+    if (!lesson?.released) throw new AcademyError(404, 'Lesson not found.');
+    return;
+  }
   const state = (await studentProgression(client, course, actor.id)).get(lessonId);
   if (!state) throw new AcademyError(404, 'Lesson not found.');
   if (state.locked) throw new AcademyError(403, state.lockReason);

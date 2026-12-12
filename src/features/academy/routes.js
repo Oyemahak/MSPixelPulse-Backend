@@ -10,6 +10,7 @@ import { registerMaterials } from './materials.js';
 import { registerLessonBlocks } from './lessonBlocks.js';
 import { registerOperations } from './operations.js';
 import { registerStudentProfile } from './studentProfile.js';
+import { registerGuidedLearning } from './guidedLearning.js';
 import { certificateDelivery } from './certificateDelivery.js';
 import { registerGeneration } from './generation.js';
 import { registerStudioChat } from './studioChat.js';
@@ -86,6 +87,7 @@ export function academyRouter({ authenticate = requirePortalAuth, users = usersR
   registerStudioChat(router, database, handle, generator, drive);
   registerOperations(router, database, handle, users, delivery, drive);
   registerStudentProfile(router, database, handle, users);
+  registerGuidedLearning(router, database, handle, users);
 
   router.use((error, _req, res, next) => {
     if (res.headersSent) return next(error);

@@ -46,7 +46,8 @@ export function listAssignments(db, actor, courseId) {
       'SELECT DISTINCT ON(assignment_id) assignment_id,status FROM academy.assignment_attempts WHERE course_id=$1 AND student_id=$2 ORDER BY assignment_id,attempt DESC',
       [courseId,actor.id]);
     const status = new Map(attempts.map((item) => [item.assignment_id,item.status]));
-    return rows.map((item) => ({
+    // Homework for draft lessons stays hidden, and guided courses show students quizzes only.
+    return rows.filter((item) => (!item.lesson_id || states.has(item.lesson_id)) && (course.learningMode !== 'guided' || item.hasQuiz)).map((item) => ({
       ...item, locked: Boolean(states.get(item.lesson_id)?.locked), status: status.get(item.id) || null,
     }));
   });
