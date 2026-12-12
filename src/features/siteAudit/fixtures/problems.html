@@ -1,0 +1,47 @@
+<html>
+<head>
+<title>Home</title>
+<title>Second title</title>
+<meta name="robots" content="NOINDEX, follow">
+<meta name="viewport" content="width=1024, user-scalable=no">
+<link rel="canonical" href="https://other.example.net/page">
+<link rel="stylesheet" href="http://cdn.example.net/site.css">
+<script src="http://cdn.example.net/app.js"></script>
+<script type="application/ld+json">{"@type": "Organization", broken</script>
+<meta property="og:title" content="Home">
+<meta property="og:image" content="">
+</head>
+<body itemscope itemtype="https://schema.org/LocalBusiness">
+<h2>Welcome</h2>
+<h1>First main heading</h1>
+<h1>Second main heading</h1>
+<h4>Skipped two levels</h4>
+<h2></h2>
+<img src="http://images.example.net/a.jpg">
+<img src="/b.jpg">
+<img src="/c.jpg" alt="Described">
+<img src="/d.jpg">
+<img src="/e.jpg" aria-hidden="true">
+<a href="/empty"></a>
+<a href="/icon"><img src="/icon.png"></a>
+<a href="/icon-ok"><img src="/icon.png" alt="Search"></a>
+<a href="/spaces">   &nbsp; </a>
+<a href="/named" title="Named by title"></a>
+<a>No href, not a link</a>
+<a href="/dup">Duplicate</a><a href="/dup">Duplicate</a>
+<a href="javascript:void(0)">Script link</a>
+<a href="//problems.example.org/protocol-relative">Protocol relative</a>
+<a href="https://elsewhere.example.net/x">External</a>
+<a href="/problems">Self link</a>
+<form action="http://forms.example.net/submit">
+<input name="q" placeholder="Search">
+<input name="email" type="email">
+<select name="topic"><option>One</option></select>
+<textarea name="msg"></textarea>
+<label for="ok">Labelled</label><input id="ok" name="ok">
+</form>
+<iframe src="http://video.example.net/embed"><a href="/inside-iframe">ignored</a></iframe>
+<video src="http://media.example.net/clip.mp4"></video>
+<div id="root"></div>
+</body>
+</html>
