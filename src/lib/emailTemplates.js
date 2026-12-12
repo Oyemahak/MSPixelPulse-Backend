@@ -24,7 +24,7 @@ export function contactNotificationEmail(lead) {
         { label: "Message", value: lead.message },
         { label: "Submitted", value: lead.createdAt?.toISOString?.() || new Date().toISOString() },
       ],
-      button: { label: "Review contact inquiry", url: `${siteUrl}/admin/blog-engagement?tab=leads&lead=${lead._id}` },
+      button: { label: "Review contact inquiry", url: `${siteUrl}/admin/leads?lead=${encodeURIComponent(String(lead._id))}` },
     }),
   };
 }
