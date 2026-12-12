@@ -12,6 +12,7 @@ import { registerOperations } from './operations.js';
 import { registerStudentProfile } from './studentProfile.js';
 import { certificateDelivery } from './certificateDelivery.js';
 import { registerGeneration } from './generation.js';
+import { registerStudioChat } from './studioChat.js';
 import { addCourseMember, createCourse, duplicateCourse, listCourses, removeCourseMember, setCourseStatus, updateCourse } from './courses.js';
 
 const handle = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -82,6 +83,7 @@ export function academyRouter({ authenticate = requirePortalAuth, users = usersR
   registerMaterials(router, database, handle, drive);
   registerLessonBlocks(router, database, handle);
   registerGeneration(router, database, handle, generator);
+  registerStudioChat(router, database, handle, generator, drive);
   registerOperations(router, database, handle, users, delivery, drive);
   registerStudentProfile(router, database, handle, users);
 

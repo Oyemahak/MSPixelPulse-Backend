@@ -3,10 +3,23 @@ import { audit, requireLesson } from './content.js';
 import { requireCourse } from './courses.js';
 import { requireLessonProgression } from './progression.js';
 import { httpsAcademyUrl } from './richText.js';
+import { isVisualAsset } from './visualAssets.js';
 
-const listTypes = new Set(['walkthrough','checklist','comparison']);
-const textTypes = new Set(['text','tip','warning','example','reveal','practice']);
+const listTypes = new Set(['walkthrough','checklist','comparison','summary','icons','diagram']);
+const textTypes = new Set(['text','tip','warning','example','reveal','practice','heading','link']);
 const imageTypes = new Set(['image','illustration']);
+const diagramLayouts = new Set(['flow','hub','compare','transfer']);
+// Minimum and maximum items for each list block.
+const itemLimits = { comparison:[2,2], diagram:[2,6], icons:[2,12] };
+
+function assetKey(value, required = false) {
+  if (value == null || value === '') {
+    if (required) throw new AcademyError(400, 'Choose an icon from the Academy library for each item.');
+    return null;
+  }
+  if (!isVisualAsset(value)) throw new AcademyError(400, 'Choose an icon from the Academy library.');
+  return value;
+}
 
 function text(value, max, { optional = false } = {}) {
   if (typeof value !== 'string' || value.length > max || (!optional && !value.trim())) {
@@ -24,18 +37,34 @@ export function validateLessonBlocks(blocks) {
       throw new AcademyError(400, 'Choose a supported block type.');
     }
     const result = { id,type,title:text(block.title,100) };
+    const icon = assetKey(block.icon);
+    if (icon) result.icon = icon;
     if (listTypes.has(type)) {
-      const min = type === 'comparison' ? 2 : 1;
-      const max = type === 'comparison' ? 2 : 8;
+      const [min,max] = itemLimits[type] ?? [1,8];
       if (!Array.isArray(block.items) || block.items.length < min || block.items.length > max) {
         throw new AcademyError(400, 'Check the number of items in the block.');
       }
-      result.items = block.items.map((item) => ({
-        label:text(item?.label,90),
-        detail:text(item?.detail ?? '',400,{ optional:true }),
-      }));
+      const iconRequired = type === 'icons' || type === 'diagram';
+      result.items = block.items.map((item) => {
+        const itemIcon = assetKey(item?.icon,iconRequired);
+        return {
+          label:text(item?.label,90),
+          detail:text(item?.detail ?? '',400,{ optional:true }),
+          ...(itemIcon ? { icon:itemIcon } : {}),
+        };
+      });
+      if (type === 'diagram') {
+        if (!diagramLayouts.has(block.layout)) throw new AcademyError(400, 'Choose a diagram layout.');
+        result.layout = block.layout;
+        const caption = text(block.body ?? '',300,{ optional:true });
+        if (caption) result.body = caption;
+      }
     } else {
-      result.body = text(block.body ?? '',1200,{ optional:imageTypes.has(type) });
+      result.body = text(block.body ?? '',1200,{ optional:imageTypes.has(type) || type === 'heading' });
+    }
+    if (type === 'link') {
+      result.url = httpsAcademyUrl(block.url);
+      if (!result.url) throw new AcademyError(400, 'Enter a full HTTPS link.');
     }
     if (imageTypes.has(type)) {
       result.url = httpsAcademyUrl(block.url);

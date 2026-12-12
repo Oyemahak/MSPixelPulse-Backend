@@ -19,12 +19,12 @@ export function estimatedNanos(model, input, output) {
   return input * academyModels[model].input + output * academyModels[model].output;
 }
 
-async function callClaude(path, body, timeout = 35000) {
+async function callClaude(path, body, timeout = 35000, signal) {
   let response;
   try {
     response = await fetch('https://api.anthropic.com/v1/' + path, {
       method: body ? 'POST' : 'GET',
-      signal: AbortSignal.timeout(timeout),
+      signal: signal ? AbortSignal.any([AbortSignal.timeout(timeout), signal]) : AbortSignal.timeout(timeout),
       headers: {
         'Content-Type': 'application/json',
         ...(path === 'organizations/me'
@@ -35,6 +35,7 @@ async function callClaude(path, body, timeout = 35000) {
       ...(body && { body: JSON.stringify(body) }),
     });
   } catch {
+    if (signal?.aborted) throw new AcademyError(499, 'Generation stopped.');
     throw new AcademyError(503, 'Claude did not respond. Try again in a moment.');
   }
   if (!response.ok) {
@@ -57,6 +58,6 @@ export async function checkClaude(model) {
   return { connected: data.id === model, organization: name || null };
 }
 
-export function generateWithClaude(body) {
-  return callClaude('messages', body);
+export function generateWithClaude(body, signal) {
+  return callClaude('messages', body, 50000, signal);
 }

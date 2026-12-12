@@ -70,12 +70,12 @@ function generationMessage(input, model, kind) {
   return studioMessage(input, model, kind === 'lesson-text');
 }
 
-async function reserve(db, actor, input, courseId, kind, key, reuse, provider) {
+async function reserve(db, actor, input, courseId, kind, key, reuse, provider, custom) {
   return transaction(db, async (client) => {
     const settings = await studioSettings(client, true);
     const model = settings.model || (provider !== defaultProvider ? 'claude-haiku-5-5' : null);
     if (!settings.enabled || !provider.ready(model)) throw new AcademyError(503, 'Claude drafting is disabled or unavailable.');
-    const message = generationMessage(input, model, kind);
+    const message = custom ? custom.message(input, model) : generationMessage(input, model, kind);
     const hash = createHash('sha256').update(JSON.stringify({ version: 1, message, courseId })).digest('hex');
     const { rows: [duplicate] } = await client.query(
       'SELECT id,status,result,source_hash FROM academy.ai_generations WHERE actor_id=$1 AND request_key=$2',
@@ -115,12 +115,12 @@ const defaultProvider = { ready: claudeConfigured, generate: generateWithClaude 
 
 export async function generateStudioDraft(db, actor, input, options = {}, provider = defaultProvider) {
   requireStaff(actor);
-  const { courseId = null, kind = 'studio', requestKey = randomUUID(), reuse = true } = options;
-  const job = await reserve(db, actor, input, courseId, kind, studioUuid(requestKey), reuse, provider);
+  const { courseId = null, kind = 'studio', requestKey = randomUUID(), reuse = true, custom = null, signal } = options;
+  const job = await reserve(db, actor, input, courseId, kind, studioUuid(requestKey), reuse, provider, custom);
   if (job.cached) return job;
   let packet;
   try {
-    packet = await provider.generate(job.message);
+    packet = await provider.generate(job.message, signal);
   } catch (error) {
     const status = error.providerRejected ? 'rejected' : 'uncertain';
     await db.query(`UPDATE academy.ai_generations SET status=$2,
@@ -134,12 +134,13 @@ export async function generateStudioDraft(db, actor, input, options = {}, provid
   try {
     const raw = packet.content?.filter((item) => item.type === 'text').map((item) => item.text).join('\n').trim();
     if (!raw || packet.stop_reason === 'max_tokens' || !hasUsage) throw new Error('Incomplete draft');
-    if (kind === 'lesson-text') result = { instructions: raw.slice(0, 20000) };
+    if (custom) result = custom.parse(JSON.parse(raw));
+    else if (kind === 'lesson-text') result = { instructions: raw.slice(0, 20000) };
     else if (kind === 'quiz') result = validatedQuizDraft(JSON.parse(raw));
     else if (kind === 'brief') result = validatedStudioBrief(JSON.parse(raw));
     else if (kind === 'visual') result = validatedStudioVisual(JSON.parse(raw));
     else result = validateStudioResult(JSON.parse(raw), input.moduleCount);
-    if (kind === 'studio' && result.modules.length !== input.moduleCount) throw new Error('Incomplete module list');
+    if (!custom && kind === 'studio' && result.modules.length !== input.moduleCount) throw new Error('Incomplete module list');
   } catch {
     // A response can consume API credits even when the draft is invalid.
     await db.query(`UPDATE academy.ai_generations SET status='uncertain',
@@ -150,7 +151,7 @@ export async function generateStudioDraft(db, actor, input, options = {}, provid
       brief: 'Studio could not read the clarification. Add a little more detail and try again.',
       visual: 'The visual draft was incomplete. Try a more specific diagram or walkthrough.',
     }[kind];
-    throw new AcademyError(422, message || 'The draft was incomplete. Try fewer modules or fewer materials at once.');
+    throw new AcademyError(422, custom?.problem || message || 'The draft was incomplete. Try fewer modules or fewer materials at once.');
   }
   await db.query(`UPDATE academy.ai_generations SET status='succeeded',billed_nanos=$2,
     input_tokens=$3,output_tokens=$4,result=$5 WHERE id=$1`,
