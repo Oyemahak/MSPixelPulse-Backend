@@ -104,7 +104,7 @@ export function validatedPlan(value, refs, mode) {
 
 // ---- Structured lesson content -------------------------------------------------------------
 
-const blockKinds = ['text', 'walkthrough', 'comparison', 'checklist', 'tip', 'warning', 'example', 'reveal', 'practice', 'summary', 'icons', 'diagram'];
+const blockKinds = ['text', 'walkthrough', 'comparison', 'checklist', 'tip', 'warning', 'example', 'reveal', 'practice', 'summary', 'icons', 'diagram', 'shortcuts'];
 const blockSchema = object({
   type: { type: 'string', enum: blockKinds }, title: string, body: string,
   layout: { type: 'string', enum: ['', 'flow', 'hub', 'compare', 'transfer'] },
@@ -112,14 +112,14 @@ const blockSchema = object({
 });
 const blockGuide = [
   'Blocks are structured data, not HTML. walkthrough: numbered visual steps (label is the action, detail explains where to look, icon shows the app or button). comparison: exactly two items such as a weak and a better example.',
-  'checklist and summary: short points. icons: a grid of two to twelve apps or features, each with an icon. diagram: two to six items with icons and a layout (flow for a sequence, transfer for sending something between two devices, hub for one idea with related parts, compare for two options).',
+  'checklist and summary: short points. shortcuts: keyboard shortcuts, where label is the keys joined by plus signs (for example "Command + Shift + 4") and detail says what happens. icons: a grid of two to twelve apps or features, each with an icon. diagram: two to six items with icons and a layout (flow for a sequence, transfer for sending something between two devices, hub for one idea with related parts, compare for two options).',
   'text, tip, warning, example, reveal and practice use body and an empty items array. A practice block asks the learner to try one small real task.',
   'Icons must be keys from this library, or an empty string: ' + visualAssetPromptList + '.',
   'Write for adult beginners: short sentences, simple Canadian English, everyday examples, fictional names only. Never claim to show a screenshot.',
 ].join(' ');
 
 function draftBlocks(value, limit, idPrefix) {
-  const listed = new Set(['walkthrough', 'comparison', 'checklist', 'summary', 'icons', 'diagram']);
+  const listed = new Set(['walkthrough', 'comparison', 'checklist', 'summary', 'icons', 'diagram', 'shortcuts']);
   if (!Array.isArray(value) || !value.length) throw new Error('Missing blocks');
   const blocks = value.slice(0, limit).filter((block) => blockKinds.includes(block?.type)).map((block, index) => {
     const needsIcon = block.type === 'icons' || block.type === 'diagram';

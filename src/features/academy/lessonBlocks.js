@@ -5,7 +5,8 @@ import { requireLessonProgression } from './progression.js';
 import { httpsAcademyUrl } from './richText.js';
 import { isVisualAsset } from './visualAssets.js';
 
-const listTypes = new Set(['walkthrough','checklist','comparison','summary','icons','diagram']);
+// 'shortcuts' items use the label for the keys (for example "Command + Shift + 4") and the detail for what they do.
+const listTypes = new Set(['walkthrough','checklist','comparison','summary','icons','diagram','shortcuts']);
 const textTypes = new Set(['text','tip','warning','example','reveal','practice','heading','link']);
 const imageTypes = new Set(['image','illustration']);
 const diagramLayouts = new Set(['flow','hub','compare','transfer']);
