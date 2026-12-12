@@ -2,6 +2,26 @@
 import mongoose from "mongoose";
 import { createProviderModel } from '../providers/providerModel.js';
 
+// The single source of truth for lead pipeline statuses. Stored values are plain
+// strings in the "Leads" tab; the Google provider does not apply this schema's
+// enum, so the Admin controller validates against this list. Never remove or
+// rename a value that may already be stored — only append new ones.
+export const LEAD_STATUSES = Object.freeze([
+  "new",
+  "under-review",
+  "contacted",
+  "qualified",
+  "demo-in-progress",
+  "demo-ready",
+  "preview-shared",
+  "consultation-requested",
+  "proposal-sent",
+  "converted",
+  "completed",
+  "spam",
+  "archived",
+]);
+
 const LeadSchema = new mongoose.Schema(
   {
     inquiryType: { type: String, trim: true, default: "Website Inquiry" },
@@ -17,10 +37,16 @@ const LeadSchema = new mongoose.Schema(
     sourceUrl: { type: String, trim: true, default: "" },
     status: {
       type: String,
-      enum: ["new", "contacted", "qualified", "completed", "spam", "archived"],
+      enum: [...LEAD_STATUSES],
       default: "new",
       index: true,
     },
+    // Admin-only follow-up fields. They are optional and are written only when
+    // an administrator saves them, always together and in this order (see
+    // admin.controller.js updateLead). They are deliberately NOT provider
+    // defaults, so public lead creation never adds or depends on these columns.
+    notes: { type: String, trim: true, default: "" },
+    nextFollowUpAt: { type: String, trim: true, default: "" },
     emailDeliveryStatus: {
       type: String,
       enum: ["pending", "sent", "failed", "skipped"],

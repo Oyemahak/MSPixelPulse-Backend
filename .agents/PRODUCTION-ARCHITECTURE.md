@@ -219,6 +219,15 @@ For invoice workflows additionally verify calculated line totals, discounts, opt
 - Void is a retained status and audit reason, not deletion. Invoice deletion is denied once receipts exist.
 - Gmail organization is provisioned outside request handling by the idempotent `gmail:setup-notification-labels` command; it must validate the exact mailbox and preserve unrelated mail.
 
+## Lead Pipeline And Testimonial Boundaries
+
+- Lead `status` is a plain string in the `Leads` tab. The Google provider does not apply schema enums; the Admin controller validates against `LEAD_STATUSES` in `src/models/Lead.js`. Append new values only; never rename or remove a value that may already be stored.
+- The Google provider appends a header for any record key that has no column yet (`GoogleSheetsRepository.ensureHeaders`, called from `create` and `update`). It appends to the end of row 1 and never moves existing columns. Because warm instances can hold different cached header rows, a new field group must always be written together and in one fixed order. Lead `notes` and `nextFollowUpAt` follow this rule and are written only by an explicit Admin save. Do not add them to provider defaults: defaults would make every public lead submission depend on the new columns.
+- Client testimonials are `SiteContent` records with kind `testimonial`. That kind is deliberately not in `SITE_CONTENT_KINDS` or `PUBLIC_SITE_CONTENT_KINDS`, so the generic content routes cannot list, create, or publish them. Only `src/features/testimonials` reads or writes them.
+- A testimonial is public only when an administrator approved it AND the submitter gave explicit publication consent. The public endpoint returns display fields only. The original submitted wording is kept beside the editable display wording as the audit record.
+- Testimonial storage failures must never crash the function: the public list answers with an empty list, and public submission and Admin requests answer 503 with a clear message.
+- Never seed, fabricate, or import testimonials, and never emit aggregate rating or review structured data from them.
+
 ## Deployment Rules
 
 - Run backend tests before deploy.

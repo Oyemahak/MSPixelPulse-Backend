@@ -8,6 +8,7 @@ import {
 } from '../controllers/admin.controller.js';
 import blogEngagementAdminRoutes from '../../blogEngagement/routes/admin.js';
 import { archiveContent, createContent, listContent, updateContent } from '../controllers/content.controller.js';
+import testimonialAdminRoutes from '../../testimonials/routes/admin.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('admin'));
@@ -36,5 +37,6 @@ router.patch('/content/:kind/:contentId', updateContent);
 router.delete('/content/:kind/:contentId', archiveContent);
 
 router.use('/blog-engagement', blogEngagementAdminRoutes);
+router.use('/testimonials', testimonialAdminRoutes);
 
 export default router;

@@ -3,7 +3,7 @@
 import { invalidateAuthUser } from '../../../middleware/auth.js';
 import User from '../../../models/User.js';
 import Project from '../../../models/Project.js';
-import Lead from '../../../models/Lead.js';
+import Lead, { LEAD_STATUSES } from '../../../models/Lead.js';
 
 import {
   cleanText,
@@ -42,14 +42,9 @@ const VALID_ACCOUNT_STATUSES = [
   'suspended',
 ];
 
-const LEAD_STATUSES = [
-  'new',
-  'contacted',
-  'qualified',
-  'completed',
-  'spam',
-  'archived',
-];
+const LEAD_LIST_DEFAULT_LIMIT = 250;
+const LEAD_LIST_MAX_LIMIT = 1000;
+const LEAD_NOTES_MAX_LENGTH = 4000;
 
 function normalizeEmail(email) {
   return normalizePolicyEmail(
@@ -138,10 +133,7 @@ function safeAdminUser(user) {
    Leads
    --------------------------------------------------------- */
 
-export async function listLeads(
-  req,
-  res,
-) {
+export async function listLeads(req, res, next) {
   const cond = {};
 
   const status =
@@ -197,72 +189,111 @@ export async function listLeads(
     ];
   }
 
-  const leads =
-    await Lead.find(
-      cond,
-    )
-      .sort({
-        createdAt:
-          -1,
-      })
-      .limit(250);
+  // The list is capped so one response stays small. `total` is the full number
+  // of matching leads, so the Admin UI can say honestly when the list is cut.
+  const requestedLimit = Number.parseInt(req.query.limit, 10);
+  const limit = Number.isFinite(requestedLimit) && requestedLimit > 0
+    ? Math.min(requestedLimit, LEAD_LIST_MAX_LIMIT)
+    : LEAD_LIST_DEFAULT_LIMIT;
 
-  return res.json({
-    leads,
+  try {
+    const matching = await adminControllerInternals.findLeads(cond);
+    const leads = matching.slice(0, limit);
 
-    total:
-      leads.length,
-  });
+    return res.json({
+      leads,
+      total: matching.length,
+      returned: leads.length,
+      limit,
+      truncated: matching.length > leads.length,
+    });
+  } catch (error) {
+    return next(error);
+  }
 }
 
-export async function updateLead(
-  req,
-  res,
-) {
-  const status =
-    cleanText(
-      req.body?.status,
-      40,
-    );
+/**
+ * Normalise an Admin follow-up date to a plain `YYYY-MM-DD` day.
+ * Returns '' to clear the date and null when the value is not a real date.
+ */
+function cleanFollowUpDate(value) {
+  const raw = cleanText(value, 40);
+  if (!raw) return '';
+  const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/);
+  if (!match) return null;
+  const [, year, month, day] = match;
+  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  const real =
+    date.getUTCFullYear() === Number(year) &&
+    date.getUTCMonth() === Number(month) - 1 &&
+    date.getUTCDate() === Number(day);
+  return real ? `${year}-${month}-${day}` : null;
+}
 
-  if (
-    !LEAD_STATUSES.includes(
-      status,
-    )
-  ) {
-    return res
-      .status(400)
-      .json({
-        message:
-          'Invalid lead status',
-      });
+/**
+ * PATCH /api/admin/leads/:leadId
+ *
+ * Accepts any of `status`, `notes`, `nextFollowUpAt`. A body with only
+ * `status` behaves exactly as before.
+ *
+ * Follow-up fields: the Google Sheets provider appends a header for any new
+ * record key the first time it is written (GoogleSheetsRepository.update ->
+ * ensureHeaders). To keep that header write identical no matter which warm
+ * instance performs it, `notes` and `nextFollowUpAt` must be sent together and
+ * are always written in this order, and only when an administrator saves them.
+ * Status-only updates and public lead creation never touch these columns.
+ */
+export async function updateLead(req, res, next) {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const hasStatus = 'status' in body;
+  const hasFollowUp = 'notes' in body || 'nextFollowUpAt' in body;
+
+  if (!hasStatus && !hasFollowUp) {
+    return res.status(400).json({ message: 'Invalid lead status' });
   }
 
-  const lead =
-    await Lead.findByIdAndUpdate(
-      req.params.leadId,
-      {
-        status,
-      },
-      {
-        new: true,
-        runValidators:
-          true,
-      },
-    );
+  const patch = {};
 
-  if (!lead) {
-    return res
-      .status(404)
-      .json({
-        message:
-          'Lead not found',
-      });
+  if (hasStatus) {
+    const status = cleanText(body.status, 40);
+    if (!LEAD_STATUSES.includes(status)) {
+      return res.status(400).json({ message: 'Invalid lead status' });
+    }
+    patch.status = status;
   }
 
-  return res.json({
-    lead,
-  });
+  if (hasFollowUp) {
+    if (!('notes' in body) || !('nextFollowUpAt' in body)) {
+      return res.status(400).json({ message: 'Send notes and nextFollowUpAt together' });
+    }
+    if (typeof body.notes !== 'string') {
+      return res.status(400).json({ message: 'Notes must be text' });
+    }
+    if (body.notes.length > LEAD_NOTES_MAX_LENGTH) {
+      return res.status(400).json({ message: `Notes must be ${LEAD_NOTES_MAX_LENGTH} characters or fewer` });
+    }
+    const followUp = cleanFollowUpDate(body.nextFollowUpAt);
+    if (followUp === null) {
+      return res.status(400).json({ message: 'Next follow-up must be a valid date (YYYY-MM-DD)' });
+    }
+    patch.notes = cleanText(body.notes, LEAD_NOTES_MAX_LENGTH);
+    patch.nextFollowUpAt = followUp;
+  }
+
+  try {
+    const lead = await adminControllerInternals.updateLeadRecord(req.params.leadId, patch);
+
+    if (!lead) {
+      return res.status(404).json({ message: 'Lead not found' });
+    }
+
+    return res.json({ lead });
+  } catch (error) {
+    // A storage failure must reach the error handler as a clean 5xx response
+    // instead of an unhandled rejection. Nothing is partially applied: the
+    // provider writes the header row (if needed) before the lead row.
+    return next(error);
+  }
 }
 
 export async function archiveLead(
@@ -1300,6 +1331,13 @@ export async function updateRole(
 }
 
 export const adminControllerInternals = {
+  findLeads: (cond) => Lead.find(cond).sort({ createdAt: -1 }),
+  updateLeadRecord: (leadId, patch) => Lead.findByIdAndUpdate(
+    leadId,
+    patch,
+    { new: true, runValidators: true },
+  ),
+  cleanFollowUpDate,
   strictBoolean,
   isProtectedAccount,
   protectedAccountMutation,
