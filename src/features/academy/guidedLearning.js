@@ -114,23 +114,27 @@ export function registerGuidedLearning(router, database, handle, users) {
   }));
 
   router.get('/assets/images', handle(async (_req, res) => {
-    const { rows } = await database().query('SELECT key,data,updated_at FROM academy.asset_images ORDER BY key');
+    const { rows } = await database().query('SELECT key,thumb FROM academy.asset_images WHERE thumb IS NOT NULL ORDER BY key');
     res.set('Cache-Control', 'private, max-age=600');
-    // Lessons and quizzes use the visual library keys; slide-only pictures stay on the server.
-    res.json({ images: Object.fromEntries(rows.filter(({ key }) => isVisualAsset(key)).map(({ key, data }) => [key, 'data:image/png;base64,' + Buffer.from(data).toString('base64')])) });
+    // Lessons and quizzes show the small copy of visual library pictures; full pictures stay on the server for slides.
+    res.json({ images: Object.fromEntries(rows.filter(({ key }) => isVisualAsset(key)).map(({ key, thumb }) => [key, 'data:image/png;base64,' + Buffer.from(thumb).toString('base64')])) });
   }));
 
   router.put('/assets/images/:key', handle(async (req, res) => {
     if (req.academyActor.role !== 'admin') throw new AcademyError(403, 'Only an administrator can change library pictures.');
     const { key } = req.params;
     if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(key)) throw new AcademyError(400, 'Use a short lowercase name for the picture.');
-    const data = typeof req.body?.png === 'string' ? Buffer.from(req.body.png, 'base64') : null;
-    if (!data || data.length < 8 || data.length > 262144 || !data.subarray(0, 8).equals(pngSignature)) {
-      throw new AcademyError(400, 'Upload a PNG picture up to 256 KB.');
-    }
+    const png = (value, limit) => {
+      const data = typeof value === 'string' ? Buffer.from(value, 'base64') : null;
+      return data && data.length >= 8 && data.length <= limit && data.subarray(0, 8).equals(pngSignature) ? data : null;
+    };
+    const data = png(req.body?.png, 262144);
+    if (!data) throw new AcademyError(400, 'Upload a PNG picture up to 256 KB.');
+    const thumb = req.body?.thumb == null ? null : png(req.body.thumb, 65536);
+    if (req.body?.thumb != null && !thumb) throw new AcademyError(400, 'Upload a small PNG copy up to 64 KB.');
     await transaction(database(), async (client) => {
-      await client.query(`INSERT INTO academy.asset_images(key,data) VALUES ($1,$2)
-        ON CONFLICT (key) DO UPDATE SET data=excluded.data,updated_at=now()`, [key, data]);
+      await client.query(`INSERT INTO academy.asset_images(key,data,thumb) VALUES ($1,$2,$3)
+        ON CONFLICT (key) DO UPDATE SET data=excluded.data,thumb=excluded.thumb,updated_at=now()`, [key, data, thumb]);
       await audit(client, req.academyActor, null, 'asset.image_saved');
     });
     res.status(204).end();

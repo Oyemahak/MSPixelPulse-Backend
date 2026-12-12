@@ -163,8 +163,9 @@ export async function duplicateCourse(db, actor, courseId) {
     const original = await requireCourse(client, actor, courseId, { edit: true, lock: true });
     const { rows: [course] } = await client.query(
       `INSERT INTO academy.courses AS c(title,slug,description,description_html,estimated_minutes,cover_url,
-        require_all_lessons,require_all_assignments,certificate_enabled,created_by,progression_mode)
-      SELECT $2,$3,description,description_html,estimated_minutes,cover_url,require_all_lessons,require_all_assignments,certificate_enabled,$4,progression_mode
+        require_all_lessons,require_all_assignments,certificate_enabled,created_by,progression_mode,learning_mode,quiz_feedback)
+      SELECT $2,$3,description,description_html,estimated_minutes,cover_url,require_all_lessons,require_all_assignments,certificate_enabled,$4,progression_mode,
+        learning_mode,quiz_feedback
       FROM academy.courses WHERE id=$1 RETURNING ${columns}`,
       [courseId, original.title.slice(0, 153) + ' · Copy', original.slug.slice(0, 143).replace(/-$/, '') + '-copy-' + randomUUID().slice(0, 8), actor.id]);
     const { rows: modules } = await client.query('SELECT * FROM academy.modules WHERE course_id=$1 ORDER BY position', [courseId]);
@@ -176,8 +177,9 @@ export async function duplicateCourse(db, actor, courseId) {
       const { rows: lessons } = await client.query('SELECT * FROM academy.lessons WHERE module_id=$1', [module.id]);
       for (const lesson of lessons) {
         const { rows: [copy] } = await client.query(
-          'INSERT INTO academy.lessons(module_id,position,title,instructions,instructions_html) VALUES($1,$2,$3,$4,$5) RETURNING id',
-          [unit.id,lesson.position,lesson.title,lesson.instructions,lesson.instructions_html]);
+          `INSERT INTO academy.lessons(module_id,position,title,instructions,instructions_html,released,completion_message)
+           VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+          [unit.id,lesson.position,lesson.title,lesson.instructions,lesson.instructions_html,lesson.released,lesson.completion_message]);
         lessonsById.set(lesson.id,copy.id);
         await client.query(`INSERT INTO academy.lesson_teaching_notes(lesson_id,notes,criteria,quiz,revision_script)
           SELECT $2,notes,criteria,quiz,revision_script FROM academy.lesson_teaching_notes WHERE lesson_id=$1`, [lesson.id,copy.id]);

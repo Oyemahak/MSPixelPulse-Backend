@@ -277,7 +277,7 @@ export function guidedLessonMessage(input, model) {
       'compare: exactly two items, each with icon, label and two or three points. flow: 2 to 4 items joined by arrows plus up to four checklist points. summary: last slide, 4 to 8 items of what was learned and a note inviting the learner to the quiz.',
       'Use note for one short helpful tip on places, steps or compare slides. notes holds one or two sentences the tutor can say aloud. Leave unused text fields empty and unused lists empty.',
       'For every icon choose a key from this list only: ' + input.icons + '. Use fictional names and examples such as sam.sample@example.com. Never include real personal information, links or passwords.',
-      'intro is two short welcoming sentences shown above the slides. title is the lesson name, for example "Day 2 — Organizing Your Photos".',
+      'intro is one short friendly sentence of at most 150 characters shown under the greeting "Welcome back!", for example "Let\u2019s revisit the wonderful things we learned together today." Do not repeat the greeting in it. title is the lesson name, for example "Day 2 — Organizing Your Photos".',
       'Then write 5 to 8 quiz questions that are each answered by something shown on the slides. Each has a short practical prompt, three or four options (label and an icon key where an app or place is shown, otherwise an empty icon), answer as the zero-based index of the correct option, and a one-sentence friendly explanation. Vary the position of the correct answer.',
       untrusted,
     ].join(' '),

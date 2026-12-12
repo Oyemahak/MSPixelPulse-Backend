@@ -5,6 +5,10 @@ ALTER TABLE academy.courses ADD COLUMN learning_mode text NOT NULL DEFAULT 'stan
 -- A lesson stays a private draft until the tutor releases it. Existing lessons remain available.
 ALTER TABLE academy.lessons ADD COLUMN released boolean NOT NULL DEFAULT true;
 
+-- An optional line the tutor writes for the moment a student finishes the lesson.
+ALTER TABLE academy.lessons ADD COLUMN completion_message text NOT NULL DEFAULT ''
+  CHECK (length(completion_message) <= 200);
+
 UPDATE academy.courses SET learning_mode = 'guided' WHERE slug = 'digital-life-mastery';
 
 -- Digital Life Mastery follows what is actually taught. Only Day 1 has been taught, so the
@@ -39,9 +43,11 @@ CREATE TABLE academy.lesson_feedback (
 CREATE INDEX lesson_feedback_course ON academy.lesson_feedback(course_id, updated_at DESC);
 
 -- Pictures for the visual library (app icons, symbols), kept private and served only to signed-in people.
+-- data is the full picture used when slides are built; thumb is the small copy shown in lessons and quizzes.
 CREATE TABLE academy.asset_images (
   key text PRIMARY KEY CHECK (key ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
   data bytea NOT NULL CHECK (octet_length(data) BETWEEN 8 AND 262144),
+  thumb bytea CHECK (thumb IS NULL OR octet_length(thumb) BETWEEN 8 AND 65536),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 

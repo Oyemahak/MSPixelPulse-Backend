@@ -75,8 +75,15 @@ test('a guided course gives students one slide preview, hides drafts, remembers 
   await setCourseStatus(db, tutor, course.id, 'published');
 
   // The student sees one lesson, one slide preview and one quiz. Staff still see everything.
-  const outline = (await call(student, `${base}/outline`)).body.modules;
+  // The tutor may write the line a student sees on finishing; the student learns only that more is coming.
+  assert.equal((await call(tutor, `${base}/lessons/${first.id}`, 'PUT', { title: 'Day 1', instructions: 'Finder.', completionMessage: 'x'.repeat(201) })).status, 400);
+  assert.equal((await call(tutor, `${base}/lessons/${first.id}`, 'PUT', { title: 'Day 1', instructions: 'Finder.', completionMessage: 'You finished your first lesson.' })).body.completionMessage, 'You finished your first lesson.');
+  assert.equal((await call(tutor, `${base}/lessons/${first.id}`, 'PUT', { title: 'Day 1', instructions: 'Finder.' })).body.completionMessage, 'You finished your first lesson.');
+  const studentOutline = (await call(student, `${base}/outline`)).body;
+  assert.equal(studentOutline.upcoming, true);
+  const outline = studentOutline.modules;
   assert.deepEqual(outline.map(({ title }) => title), ['Day 1']);
+  assert.equal(outline[0].lessons[0].completionMessage, 'You finished your first lesson.');
   assert.deepEqual(outline[0].lessons[0].homework.map(({ id }) => id), [quiz.id]);
   assert.equal((await call(tutor, `${base}/outline`)).body.modules[1].lessons[0].released, false);
   const materials = `${base}/lessons/${first.id}/materials`;
@@ -125,7 +132,9 @@ test('a guided course gives students one slide preview, hides drafts, remembers 
 
   // Releasing the next lesson opens it at once, because the earlier quiz is already complete.
   assert.equal((await call(tutor, `${base}/lessons/${draft.id}/release`, 'PUT', { released: true })).status, 200);
-  lessons = (await call(student, `${base}/outline`)).body.modules.flatMap((item) => item.lessons);
+  const opened = (await call(student, `${base}/outline`)).body;
+  assert.equal(opened.upcoming, false);
+  lessons = opened.modules.flatMap((item) => item.lessons);
   assert.equal(lessons[1].locked, false);
   assert.equal((await call(student, `${base}/lessons/${draft.id}/materials`)).status, 200);
 
@@ -134,7 +143,12 @@ test('a guided course gives students one slide preview, hides drafts, remembers 
   assert.equal((await call(admin, '/assets/images/Not%20A%20Key', 'PUT', { png: png.toString('base64') })).status, 400);
   assert.equal((await call(admin, '/assets/images/key-shift', 'PUT', { png: png.toString('base64') })).status, 204);
   assert.equal((await call(admin, '/assets/images/finder', 'PUT', { png: Buffer.from('not a picture').toString('base64') })).status, 400);
+  // A picture without a small copy is kept for building slides only.
   assert.equal((await call(admin, '/assets/images/finder', 'PUT', { png: png.toString('base64') })).status, 204);
+  assert.deepEqual((await call(student, '/assets/images')).body.images, {});
+  assert.equal((await call(admin, '/assets/images/finder', 'PUT', { png: png.toString('base64'), thumb: 'bm90IGEgcGljdHVyZQ==' })).status, 400);
+  assert.equal((await call(admin, '/assets/images/finder', 'PUT', { png: png.toString('base64'), thumb: png.toString('base64') })).status, 204);
+  assert.equal((await call(admin, '/assets/images/key-shift', 'PUT', { png: png.toString('base64'), thumb: png.toString('base64') })).status, 204);
   const library = (await call(student, '/assets/images')).body.images;
   assert.match(library.finder, /^data:image\/png;base64,/);
   assert.equal(library['key-shift'], undefined);

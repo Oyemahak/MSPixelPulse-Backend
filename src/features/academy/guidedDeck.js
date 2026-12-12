@@ -55,7 +55,7 @@ class Canvas {
 function menuBar(s, x, y, w, h, names, highlight, right = true) {
   s.rect(x, y, w, h, 'F1F2F6', { r: 0 }).img('apple-mark', x + h * 0.4, y + h * 0.18, h * 0.64, h * 0.64);
   let left = x + h * 1.5;
-  const anchors = { apple: [x + h * 0.15, y, h * 1.15, h], bar: [x + h * 1.4, y, w - h * 1.4, h] };
+  const anchors = { apple: [x + h * 0.15, y, h * 1.15, h], bar: [x + h * 1.4, y, w - h * 1.4, h, 'right'] };
   names.forEach((name, index) => {
     const width = name.length * h * (index ? 0.3 : 0.34) + h * 0.8;
     anchors[name.toLowerCase()] = [left - h * 0.2, y, width, h];
@@ -195,8 +195,9 @@ const layouts = {
     (d.marks ?? []).forEach((mark, index) => {
       const spot = mark.at ? anchors[mark.at] : null;
       if (mark.at && !spot) return;
-      const [mx, my, mw, mh] = spot ?? [box.x + mark.x * box.w, box.y + mark.y * box.h, mark.w * box.w, mark.h * box.h];
-      s.rect(mx, my, mw, mh, null, { r: 10, stroke: c.mark, sw: 5 }).badge(mx - 20, my - 20, index + 1, 40);
+      // An anchor may ask for its number on the right, so neighbouring numbers do not sit on top of each other.
+      const [mx, my, mw, mh, side] = spot ?? [box.x + mark.x * box.w, box.y + mark.y * box.h, mark.w * box.w, mark.h * box.h];
+      s.rect(mx, my, mw, mh, null, { r: 10, stroke: c.mark, sw: 5 }).badge(side === 'right' ? mx + mw - 20 : mx - 20, my - 20, index + 1, 40);
     });
     const rows = d.legend ?? [], row = Math.min(112, (h - (rows.length - 1) * 14) / Math.max(rows.length, 1));
     rows.forEach((item, index) => {

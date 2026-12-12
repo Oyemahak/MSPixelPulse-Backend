@@ -237,7 +237,7 @@ export async function enrollments(db, actor, studentId) {
       (SELECT count(*)::int FROM academy.lesson_progress p JOIN academy.lessons l ON l.id=p.lesson_id
         JOIN academy.modules m ON m.id=l.module_id WHERE p.user_id=e.user_id AND m.course_id=e.course_id) AS completed_lessons,
       (SELECT count(*)::int FROM academy.lessons l JOIN academy.modules m ON m.id=l.module_id
-        WHERE m.course_id=e.course_id) AS total_lessons
+        WHERE m.course_id=e.course_id AND l.released) AS total_lessons
     FROM academy.enrollments e JOIN academy.courses c ON c.id=e.course_id
     LEFT JOIN training ON training.course_id=e.course_id AND training.student_id=e.user_id
     LEFT JOIN hourly ON hourly.course_id=e.course_id AND hourly.student_id=e.user_id
