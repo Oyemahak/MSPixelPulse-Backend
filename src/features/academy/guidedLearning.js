@@ -8,6 +8,10 @@ import { isVisualAsset } from './visualAssets.js';
 
 const feelings = ['loved', 'helpful', 'practice'];
 const nextSessions = ['excited', 'looking_forward', 'question'];
+// "Which way did you enjoy learning?" is kept as a plain sentence in the feedback note, so the tutor reads it naturally.
+const methodNotes = { video: 'Enjoyed learning by watching the video.', slides: 'Enjoyed learning by reading the slides.', both: 'Enjoyed both the video and the slides.' };
+const methodOf = (note) => Object.keys(methodNotes).find((key) => methodNotes[key] === note) ?? null;
+const feedbackView = (row) => row ? { ...row, method: methodOf(row.note) } : null;
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function choice(value, allowed, label) {
@@ -74,7 +78,7 @@ export function registerGuidedLearning(router, database, handle, users) {
       const { lesson } = await studentLesson(client, req);
       const { rows: [row] } = await client.query(
         'SELECT feeling,next_session AS "nextSession",note FROM academy.lesson_feedback WHERE lesson_id=$1 AND student_id=$2', [lesson.id, req.academyActor.id]);
-      return row ?? null;
+      return feedbackView(row);
     });
     res.json({ feedback });
   }));
@@ -83,7 +87,9 @@ export function registerGuidedLearning(router, database, handle, users) {
   router.put(lessonPath + '/feedback', handle(async (req, res) => {
     const feeling = choice(req.body?.feeling, feelings, 'lesson');
     const nextSession = choice(req.body?.nextSession, nextSessions, 'next session');
-    const note = typeof req.body?.note === 'string' ? req.body.note.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim() : '';
+    const method = choice(req.body?.method, Object.keys(methodNotes), 'learning');
+    const note = method ? methodNotes[method]
+      : typeof req.body?.note === 'string' ? req.body.note.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim() : '';
     if (note.length > 500) throw new AcademyError(400, 'Keep your note under 500 characters.');
     if (!feeling && !nextSession && !note) throw new AcademyError(400, 'Choose an answer or write a short note.');
     const feedback = await transaction(database(), async (client) => {
@@ -94,7 +100,7 @@ export function registerGuidedLearning(router, database, handle, users) {
           next_session=coalesce(excluded.next_session,academy.lesson_feedback.next_session),
           note=CASE WHEN excluded.note='' THEN academy.lesson_feedback.note ELSE excluded.note END,updated_at=now()
         RETURNING feeling,next_session AS "nextSession",note`, [lesson.id, req.academyActor.id, course.id, feeling, nextSession, note]);
-      return saved;
+      return feedbackView(saved);
     });
     res.json({ feedback });
   }));
@@ -110,7 +116,25 @@ export function registerGuidedLearning(router, database, handle, users) {
       return rows;
     });
     const names = new Map(await Promise.all([...new Set(rows.map(({ studentId }) => studentId))].map(async (id) => [id, (await users.findById(id))?.name || 'Student'])));
-    res.json({ feedback: rows.map((row) => ({ ...row, studentName: names.get(row.studentId) })) });
+    res.json({ feedback: rows.map((row) => ({ ...row, method: methodOf(row.note), studentName: names.get(row.studentId) })) });
+  }));
+
+  // The slide plan and narration of a lesson that Studio prepared, for building its revision video on the tutor's computer.
+  router.get(lessonPath + '/media-plan', handle(async (req, res) => {
+    const { courseId, lessonId } = req.params;
+    const plan = await transaction(database(), async (client) => {
+      await requireCourse(client, req.academyActor, courseId, { edit: true });
+      const lesson = await requireLesson(client, courseId, lessonId);
+      const { rows: [action] } = await client.query(
+        `SELECT payload FROM academy.ai_actions WHERE course_id=$1 AND kind='guided_lesson' AND state='applied' AND outcome->>'lessonId'=$2
+         ORDER BY applied_at DESC LIMIT 1`, [courseId, lesson.id]);
+      if (!action?.payload?.deck) throw new AcademyError(404, 'This lesson has no Studio slide plan. Build its video from a local plan instead.');
+      const { rows: files } = await client.query(
+        `SELECT id,name,mime_type AS "mimeType",size_bytes AS "size" FROM academy.materials WHERE lesson_id=$1 AND archived_at IS NULL ORDER BY created_at`, [lesson.id]);
+      return { lessonId: lesson.id, title: action.payload.title, deck: action.payload.deck,
+        narration: action.payload.deck.slides.map((slide) => slide.notes || ''), materials: files };
+    });
+    res.json(plan);
   }));
 
   router.get('/assets/images', handle(async (_req, res) => {

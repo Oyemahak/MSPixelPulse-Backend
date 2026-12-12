@@ -181,10 +181,10 @@ There is no self-service "forgot password". In **Academy → Operations → the 
 Guided Learning is a simple student experience for beginner courses: **Learn → Quick Quiz → Completed**. Digital Life Mastery uses it. Switch it on for any course in **Course → Manage → Edit course details → Student experience**.
 
 What the student sees in a guided course:
-- A short welcome ("Welcome back, <first name>!"), then the presentation, opened automatically.
+- A short welcome ("Welcome back, <first name>!"). When the lesson has a revision video, two large choices follow: **Watch the video** (recommended) or **Read the slides**. One is enough; both lead to the same quiz. Without a video, the presentation opens automatically.
 - **Back · Slide 3 of 16 · Next** directly under the slide. The slide is remembered, so the student can sign out and continue later.
 - On the last slide, **Ready for my quiz**. The quiz shows one question at a time with **Check My Answer** and a kind explanation. No marks are shown.
-- A celebration, an optional two-question feedback card, and either **Start my next lesson** or "Your next lesson is coming soon."
+- A celebration, an optional three-question feedback card, and either **Start my next lesson** or "Your next lesson is coming soon."
 
 What the student no longer sees: downloads, the PowerPoint, PDF notes, source documents, optional practice, written homework and external links. These stay in **Materials** for staff. The server refuses student requests for them; hiding is not only on the page. Viewing slides in a browser cannot stop someone taking a screenshot.
 
@@ -218,11 +218,37 @@ You may leave the student's name out of the request; the welcome adds it.
 
 Slide layouts: `cover`, `places`, `picture`, `steps`, `shortcut`, `compare`, `flow`, `summary`. A `picture` slide uses a real screenshot (labelled "Real screenshot from a Mac") or a built-in illustration (labelled "Illustration"). Never use a screenshot that shows personal files, accounts or messages.
 
+### Revision video (built on your Mac, no paid service)
+A lesson's video is made on your own computer with the free Kokoro-82M voice model and uploaded as private lesson files. Students can watch it when your Mac is off. The hosted Academy cannot run the voice model, so there is deliberately no "Generate video" button; Studio writes the narration and one local command builds the video.
+
+One-time setup (about 1.5 GB in the private workspace, never committed):
+```
+cd ~/MSPixelPulse-Academy/media && ./setup.sh
+```
+
+For each lesson, after you have taught it and its slides exist:
+1. **Get the plan.** For a lesson made in AI Studio (Studio writes 2–4 calm sentences of narration into each slide's notes):
+   `node scripts/academy/media/fetch-lesson-plan.mjs <courseId> <lessonId> ~/MSPixelPulse-Academy/lessons/day-02`
+   For a lesson made without AI, use its `deck.json` and write `narration.json` by hand (the format is described at the top of `media/pipeline/plan-from-deck.mjs`).
+2. **Plan the scenes** (run in `~/MSPixelPulse-Academy/media`):
+   `node pipeline/plan-from-deck.mjs ../lessons/day-02/deck.json ../lessons/day-02/narration.json "../lessons/day-02/<name>-slides.pdf" --use-notes`
+3. **Build the video:** `node pipeline/build-lesson-video.mjs ../lessons/day-02/video/scenes.json ../lessons/day-02/video`
+   This writes `-video.mp4` (1920×1080), `-video-tall.mp4` (for phones held upright), `-captions.vtt`, `-poster.jpg`, `-poster-tall.jpg`, `chapters.json` and `manifest.json`. Narration and frames are cached, so a rerun after a small wording change is quick.
+4. **Watch and listen to it** before uploading. Correct a mispronounced word in `media/pronunciation.json`.
+5. **Upload it** (asks for your staff sign-in; nothing is saved):
+   `node scripts/academy/media/upload-lesson-video.mjs <courseId> <lessonId> ~/MSPixelPulse-Academy/lessons/day-02/video`
+   Each file goes straight to private Drive storage, replaces the lesson's older version (which stays in the file archive) and is checked for playback. You can also upload the same files by hand in **Materials → Upload**; the file-name endings are what matter.
+6. Check the lesson in **Student view**, then **Release to students**.
+
+The course and lesson ids are in the address bar of the lesson page (`course=…&lesson=…`). Videos may be up to 300 MB. Students cannot download the video; it plays from a temporary private address that stops working if the lesson is held, the file is archived or the student's enrolment ends. The place where a student stopped, and whether they prefer video or slides, is remembered in their browser on that device.
+
+Wording rule for narration and student pages: warm, calm, respectful and professional. No flirtatious, childish or over-familiar language. Studio is instructed the same way.
+
 ### Picture library
 Real app icons and other pictures are stored privately in the Academy database, not in the public website. An administrator adds one with `PUT /api/academy/assets/images/<key>` (`png`: the full picture up to 256 KB; `thumb`: a small copy up to 64 KB). Pictures with a small copy appear in lessons and quiz answers; all pictures are available when Studio builds slides. Quiz answers can use any library key as their icon (**Apps and devices** in the quiz builder).
 
 ### Student feedback
-**Course → Manage → Student feedback** lists what students chose to share after a lesson. It is optional, private to the assigned tutor and administrators, and is never sent to an AI service.
+**Course → Manage → Student feedback** lists what students chose to share after a lesson: how the revision felt, whether they preferred the video or the slides, and whether they are ready for the next lesson. It is optional, private to the assigned tutor and administrators, and is never sent to an AI service.
 
 ### Classes
 A class with confirmed attendance reads **Completed** (or **Missed** when everyone was absent). The scheduled record itself is unchanged; attendance is the audited source.

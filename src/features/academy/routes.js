@@ -6,7 +6,7 @@ import { usersRepository } from '../../repositories/users.repository.js';
 import { AcademyError, academyDatabase } from './database.js';
 import { registerAssignments } from './assignments.js';
 import { contentRouter } from './content.js';
-import { registerMaterials } from './materials.js';
+import { registerMaterials, registerMediaStream } from './materials.js';
 import { registerLessonBlocks } from './lessonBlocks.js';
 import { registerOperations } from './operations.js';
 import { registerStudentProfile } from './studentProfile.js';
@@ -25,6 +25,8 @@ export function academyRouter({ authenticate = requirePortalAuth, users = usersR
     res.set('Cache-Control', 'private, no-store');
     next();
   });
+  // Media stream links carry their own short-lived grant, so they are answered before sign-in is required.
+  registerMediaStream(router, database, handle, drive);
   router.use(authenticate);
   router.use((req, res, next) => {
     const user = req.user;

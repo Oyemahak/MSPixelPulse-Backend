@@ -152,3 +152,26 @@ Not done / limits:
 - Lessons 2–11 of Digital Life Mastery are drafts with their earlier content. They have not been rebuilt in the guided format.
 - The phone layout hides the full-screen button; slides are small in portrait.
 - Google Calendar is still not connected.
+
+## Video revision and phone refinement — 12 December 2026
+
+Built (no database migration; the existing tables are used):
+- Student journey in guided courses: **Welcome → choose how to revise → Learn → Quick Quiz → Completed**. A lesson with a revision video offers **Watch the video** (recommended) and **Read the slides**. Either one leads to the same quiz; neither is required twice. A lesson without a video opens its slides directly, as before.
+- Lesson video files are ordinary private lesson files recognised by the ending of their name: `-video.mp4` (wide), `-video-tall.mp4` (phones held upright), `-captions.vtt`, `-poster.jpg`, `-poster-tall.jpg`. Students of a guided course are offered the slide preview and these files only.
+- Private video delivery: a signed-in member asks for a temporary address (`POST …/materials/:id/stream`, valid six hours). The address (`GET /api/academy/media/<token>`) checks on every request that the file is not archived, the lesson is released and the student is still enrolled, then passes on one byte range of at most 2 MB from private Drive storage. Seeking works; the Drive address never reaches the browser; holding a lesson or archiving the file stops playback at once. Students cannot download the video file.
+- Lesson MP4 files may be up to 300 MB (they go from the browser straight to Drive). Other files stay at 50 MB. WebVTT captions are accepted.
+- Player: large Play button, no autoplay, captions on by default with an on/off button, three speeds, full screen, "Continue the video" from where the student stopped, and one clear action after the end: **Ready for my short quiz?**
+- Phone layout: compact top bar (menu, page name, avatar; theme and sign out moved into the menu), small Day label and short title, three-step indicator, safe-area padding, sticky quiz action bar, and a sideways **Bigger** slide view that uses the long edge of the phone.
+- Quiz: calmer wording and a picture reminder of the correct answer in the explanation. Six questions, one at a time, no marks, no minimum score; the server-side rules are unchanged.
+- Celebration with a drawn checkmark and a small confetti effect (off when the device asks for reduced motion). Optional feedback now has three choices: how the revision felt, which way of learning was preferred, and readiness for the next lesson.
+- Dark theme for students uses a deep blue layered backdrop instead of black; the phone menu is solid.
+- Studio: the `notes` of each generated slide are now written as narration for the revision video. `GET …/lessons/:id/media-plan` (staff) returns the slide plan and narration of a Studio lesson for the local video build.
+- Local media pipeline (tutor's Mac, no paid service): Kokoro-82M narration, frames drawn in headless Chrome, ffmpeg MP4, WebVTT captions, posters, chapters and a manifest with checksums. `scripts/academy/media/upload-lesson-video.mjs` uploads the result through the staff API and checks that it plays back.
+
+Limits:
+- The stopping point of the video and the preferred way of learning are kept in the browser on each device, not in the account. The slide position is still kept in the account.
+- The preferred-way answer is stored as a fixed sentence in the existing feedback note.
+- Videos are built on the tutor's computer. The hosted Studio cannot run Kokoro, so there is no "Generate video" button in the product; Studio prepares the narration and the local command builds the video.
+- Chapters are embedded in the MP4 and listed in `chapters.json`; the lesson page does not show a chapter list.
+- The narration was checked by automatic speech recognition, not by ear, before the owner's review.
+
