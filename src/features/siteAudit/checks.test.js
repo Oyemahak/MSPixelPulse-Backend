@@ -127,6 +127,8 @@ test('https outcomes', () => {
   const run = (extras, overrides) => byId(buildChecks({ page: page(overrides), facts: null, extras })).https;
   assert.equal(run({ httpProbe: { outcome: 'redirects' } }).status, 'pass');
   assert.equal(run({ httpProbe: { outcome: 'serves_http' } }).status, 'warn');
+  assert.match(run({ httpProbe: { outcome: 'serves_http' } }).fix, /redirect/);
+  assert.doesNotMatch(run({ httpProbe: { outcome: 'serves_http' } }).fix, /Install a TLS certificate/, 'a site that already has HTTPS is not told to install a certificate');
   assert.equal(run({ httpProbe: { outcome: 'unreachable' } }).status, 'pass');
   assert.equal(run({}, { upgradedFromHttp: true }).status, 'pass');
   assert.match(run({ httpProbe: null }).finding, /did not confirm/);

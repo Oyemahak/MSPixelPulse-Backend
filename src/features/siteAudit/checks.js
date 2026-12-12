@@ -181,7 +181,8 @@ const kb = (bytes) => (bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} M
  */
 export function buildChecks({ page, facts, extras = {} }) {
   const results = new Map();
-  const set = (id, status, finding) => results.set(id, { status, finding });
+  // `fix` overrides the catalogue's generic advice when the finding calls for something more specific.
+  const set = (id, status, finding, fix) => results.set(id, { status, finding, fix });
   const headers = page.headers || {};
   const secure = page.finalUrl.startsWith('https:');
   const ok = page.status >= 200 && page.status < 300;
@@ -201,7 +202,7 @@ export function buildChecks({ page, facts, extras = {} }) {
   } else if (page.upgradedFromHttp || probe?.outcome === 'redirects') {
     set('https', 'pass', 'The page is served over HTTPS and the plain http address redirects to it.');
   } else if (probe?.outcome === 'serves_http') {
-    set('https', 'warn', 'The page is served over HTTPS, but the plain http address also loads without redirecting to it.');
+    set('https', 'warn', 'The page is served over HTTPS, but the plain http address also loads without redirecting to it.', 'Keep the certificate you have and add a permanent (301) redirect from every http address to its https version, in your hosting or site settings.');
   } else if (probe?.outcome === 'unreachable') {
     set('https', 'pass', 'The page is served over HTTPS. The plain http address did not answer, so visitors cannot land on an insecure copy.');
   } else {
@@ -412,7 +413,7 @@ export function buildChecks({ page, facts, extras = {} }) {
   return ORDER.map((id) => {
     const entry = CATALOGUE[id];
     const result = results.get(id) || { status: 'not_measured', finding: 'This check was not run in this audit.' };
-    return { id, group: entry.group, label: entry.label, status: result.status, finding: result.finding, why: entry.why, fix: entry.fix };
+    return { id, group: entry.group, label: entry.label, status: result.status, finding: result.finding, why: entry.why, fix: result.fix || entry.fix };
   });
 }
 
