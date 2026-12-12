@@ -128,5 +128,27 @@ Not done / limits:
 - Google Calendar is not connected (`calendar-status` reports not configured).
 - Lesson and module archiving, a visual Add Block menu, and module accent identities are not built.
 - Modules 2–11 keep their existing content; they have not been rewritten in the new visual style.
-- The backend still permits students to download the two Day 1 editable files; the student page no longer offers them.
+- (Resolved by the Guided Learning release below.) The backend permitted students to download the two Day 1 editable files.
 - The full student journey was exercised with disposable accounts on the local fixture, and view-only on production.
+
+## Guided Learning release — December 2026
+
+Built:
+- Course setting `learning_mode` (`standard` or `guided`); migration 025. Digital Life Mastery is guided.
+- Lessons have a `released` flag. In guided courses new lessons start as drafts; drafts and their titles are withheld from students. The student outline reports only that more lessons are coming.
+- Student lesson page for guided courses: welcome banner, three-stage indicator, slide viewer with remembered position, one-question-at-a-time quiz, celebration, optional feedback, next lesson or "coming soon".
+- Server-side file rules for guided courses: a student may only view the slide preview of a lesson's presentation. Editable PowerPoint files, notes, source documents and downloads return 404 for students. Staff access is unchanged. Certificates are unaffected.
+- In guided courses only quizzes count toward completing a lesson; written and optional work never blocks progress.
+- Optional lesson feedback (`lesson_feedback`), slide position (`lesson_positions`), private picture library (`asset_images`) and an optional per-lesson completion message.
+- Reusable slide engine (`guidedDeck.js`, `scripts/academy/build-guided-deck.mjs`): one slide plan produces the editable PowerPoint and the matching PDF preview.
+- Studio action `guided_lesson`: from a description of what was taught, one reviewed draft containing slides, preview and quiz. It is created as a private draft and is not restorable from Studio; hold or archive it instead.
+- Staff: learning-mode setting, release and hold, Student view preview, feedback summary, classes with confirmed attendance shown as Completed.
+- Day 1 presentation rebuilt: 16 slides using app icons taken from the tutor's own Mac, one real Finder screenshot of a fictional demonstration folder (and a crop of its sidebar), and labelled illustrations for the desktop, screenshot toolbar, save menu and Photos export menu.
+
+Not done / limits:
+- No revision video. No licensed narration voice or slide-to-video tool is available without a new paid service, and the hosting response limit (about 4.5 MB) rules out private video streaming. The video step is omitted from the student flow.
+- The Screenshot toolbar, Photos menus and iPhone Mirroring are shown as labelled illustrations, not real captures.
+- App icons are stored privately and shown only to signed-in Academy members. Their use in teaching material has not been cleared with Apple or Google.
+- Lessons 2–11 of Digital Life Mastery are drafts with their earlier content. They have not been rebuilt in the guided format.
+- The phone layout hides the full-screen button; slides are small in portrait.
+- Google Calendar is still not connected.
