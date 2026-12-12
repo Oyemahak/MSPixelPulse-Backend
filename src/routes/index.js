@@ -33,6 +33,7 @@ import blogEngagementRoutes from "../features/blogEngagement/routes/index.js";
 import contentRoutes from "./content.js";
 import supportRoutes from "../features/support/routes/index.js";
 import notificationRoutes from "../features/notifications/routes/index.js";
+import siteAuditRoutes from "../features/siteAudit/routes.js";
 
 import { aurelContactHandler } from "../lib/aurelContact.js";
 
@@ -50,6 +51,9 @@ router.use("/admin", adminFeatureRoutes);
 router.get("/public/projects", listPublicProjects);
 router.get("/public/projects/:slug", getPublicProject);
 router.use("/projects", projectFeatureRoutes);
+
+// Free website audit (public, rate limited; see features/siteAudit)
+router.use("/public/site-audit", siteAuditRoutes);
 
 // Directory + chat
 router.use("/directory", directoryRoutes);
