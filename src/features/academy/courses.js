@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { academyRichField, httpsAcademyUrl } from './richText.js';
 import { progressionModes } from './progression.js';
 
-const columns = 'c.id, c.title, c.slug, c.status, c.description, c.description_html AS "descriptionHtml", c.visibility, c.cover_url AS "coverUrl", c.require_all_lessons AS "requireAllLessons", c.require_all_assignments AS "requireAllAssignments", c.certificate_enabled AS "certificateEnabled", c.progression_mode AS "progressionMode"';
+const columns = 'c.id, c.title, c.slug, c.status, c.quiz_feedback AS "quizFeedback", c.description, c.description_html AS "descriptionHtml", c.visibility, c.cover_url AS "coverUrl", c.require_all_lessons AS "requireAllLessons", c.require_all_assignments AS "requireAllAssignments", c.certificate_enabled AS "certificateEnabled", c.progression_mode AS "progressionMode"';
 const assignedTutor = 'EXISTS (SELECT 1 FROM academy.course_tutors t WHERE t.course_id = c.id AND t.user_id = $1)';
 const manages = `(c.created_by = $1 OR ${assignedTutor})`;
 
@@ -134,6 +134,8 @@ export async function updateCourse(db, actor, courseId, input) {
   const cover = input?.coverUrl ? httpsAcademyUrl(input.coverUrl) : null;
   const mode = input?.progressionMode;
   if (mode !== undefined && !progressionModes.includes(mode)) throw new AcademyError(400, 'Choose a valid learning progression rule.');
+  const quizFeedback = input?.quizFeedback;
+  if (quizFeedback !== undefined && !['scored', 'completion'].includes(quizFeedback)) throw new AcademyError(400, 'Choose how quiz results are shown.');
   if (input?.coverUrl && !cover) throw new AcademyError(400, 'Use a complete HTTPS cover image address.');
   if (!['public', 'private'].includes(input.visibility)) throw new AcademyError(400, 'Choose a valid course visibility.');
   return transaction(db, async client => {
@@ -142,11 +144,11 @@ export async function updateCourse(db, actor, courseId, input) {
       `UPDATE academy.courses c SET title=$1,slug=$2,description=$3,description_html=$4,visibility=$5,
        cover_url=CASE WHEN $7 THEN $8 ELSE cover_url END,require_all_lessons=coalesce($9,require_all_lessons),
        require_all_assignments=coalesce($10,require_all_assignments),certificate_enabled=coalesce($11,certificate_enabled),
-       progression_mode=coalesce($12,progression_mode)
+       progression_mode=coalesce($12,progression_mode),quiz_feedback=coalesce($13,quiz_feedback)
        WHERE id=$6 RETURNING ${columns}`,
       [title, slug, description.text, description.html, input.visibility, courseId, Object.hasOwn(input,'coverUrl'), cover,
         ...['requireAllLessons','requireAllAssignments','certificateEnabled'].map((key) => typeof input[key] === 'boolean' ? input[key] : null),
-        mode ?? null],
+        mode ?? null, quizFeedback ?? null],
     );
     await audit(client, actor, 'course.updated', courseId);
     return course;

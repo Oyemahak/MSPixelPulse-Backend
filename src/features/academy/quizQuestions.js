@@ -44,8 +44,8 @@ function validAnswer(question, value, key = false) {
 }
 
 export function validateQuizQuestions(questions) {
-  if (!Array.isArray(questions) || questions.length < 10 || questions.length > 15) {
-    throw new AcademyError(400, 'Add 10 to 15 questions.');
+  if (!Array.isArray(questions) || questions.length < 5 || questions.length > 15) {
+    throw new AcademyError(400, 'Add 5 to 15 questions.');
   }
   const result = questions.map((input, index) => {
     const invalid = (message) => { throw new AcademyError(400, `Question ${index + 1} needs attention. ${message}`); };

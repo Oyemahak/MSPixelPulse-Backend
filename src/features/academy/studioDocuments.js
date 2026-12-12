@@ -176,6 +176,7 @@ async function presentation(course, module, slides) {
       const x = process ? 1.02 : 1.64;
       words(slide, point, x, y + .035, 12.28 - x, row - .21, { fontSize: 21 });
     }
+    shape(slide, roundRect, .7, 6.83, .46, .46, brand.midnight);
     slide.addImage({ data: mark, x: .76, y: 6.89, w: .34, h: .34, altText: 'MSPixelPulse' });
     words(slide, String(index + 2), 11.91, 6.94, .65, .23, { align: 'right', color: brand.muted, fontSize: 12 });
     if (section.notes) slide.addNotes(section.notes);
@@ -264,4 +265,108 @@ export async function studioFile(draft, moduleIndex, format) {
     buffer: await handout(draft.title, module.title, module.handout),
   };
   throw new AcademyError(422, 'Generate and review that material before exporting it.');
+}
+
+// A slide-by-slide PDF drawn from the same slide plan as the PowerPoint, so the student preview
+// always matches the editable deck it is paired with.
+async function slidePreview(course, module, slides) {
+  const pdf = await PDFDocument.create();
+  pdf.setTitle(module);
+  pdf.setAuthor('MSPixelPulse Academy');
+  pdf.setLanguage('en-CA');
+  const normal = await pdf.embedFont(StandardFonts.Helvetica);
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const mark = await pdf.embedPng(logo);
+  const [width, height, unit] = [960, 540, 72];
+  const hex = (value) => rgb(...[0, 2, 4].map((start) => parseInt(value.slice(start, start + 2), 16) / 255));
+  const safe = (value, font) => {
+    try {
+      font.encodeText(value.normalize('NFC'));
+      return value.normalize('NFC');
+    } catch {
+      throw new AcademyError(422, 'The slide preview supports Latin text only. Keep this presentation in English or attach a preview exported from PowerPoint.');
+    }
+  };
+  // Positions use the PowerPoint's inch grid with the origin at the top-left corner.
+  const box = (page, x, y, w, h, color, stroke) => page.drawRectangle({
+    x: x * unit, y: height - (y + h) * unit, width: w * unit, height: h * unit, color: color && hex(color),
+    ...(stroke ? { borderColor: hex(stroke), borderWidth: 1.25 } : {}),
+  });
+  const words = (page, value, x, y, w, h, { size = 20, font = normal, color = brand.ink, align = 'left' } = {}) => {
+    let fontSize = size;
+    let lines = wrap(safe(value, font), font, fontSize, w * unit);
+    while (fontSize > 9 && lines.length * fontSize * 1.22 > h * unit) {
+      fontSize -= 1;
+      lines = wrap(safe(value, font), font, fontSize, w * unit);
+    }
+    const block = lines.length * fontSize * 1.22;
+    let top = height - y * unit - Math.max(0, (h * unit - block) / 2) - fontSize * .92;
+    for (const line of lines) {
+      const offset = align === 'center' ? (w * unit - font.widthOfTextAtSize(line, fontSize)) / 2
+        : align === 'right' ? w * unit - font.widthOfTextAtSize(line, fontSize) : 0;
+      page.drawText(line, { x: x * unit + offset, y: top, size: fontSize, font, color: hex(color) });
+      top -= fontSize * 1.22;
+    }
+  };
+
+  const cover = pdf.addPage([width, height]);
+  box(cover, 0, 0, 13.333, 7.5, brand.midnight);
+  cover.drawImage(mark, { x: .75 * unit, y: height - 1.24 * unit, width: .6 * unit, height: .6 * unit });
+  words(cover, 'MSPixelPulse Academy', 1.52, .76, 5.4, .34, { size: 16, color: 'E9E2FF' });
+  words(cover, module, .75, 1.57, 6.8, 2.6, { size: 43, font: bold, color: 'FFFFFF' });
+  words(cover, course, .76, 4.58, 6.58, .95, { size: 21, color: 'E9E2FF' });
+  const featured = slides.find((section) => section.points?.[0]?.includes('→'));
+  const example = featured?.points[0].split('→').map((label) => label.trim()).slice(0, 3) ?? ['Learn', 'Practise', 'Review'];
+  box(cover, 7.72, 1.52, 4.84, 4.42, '292246', 'AE9CEF');
+  for (const [index, label] of example.entries()) {
+    const y = 2.39 + .91 * index;
+    box(cover, 8.06, y, 4.17, .69, index % 2 ? 'E4F2EB' : brand.tint);
+    words(cover, String(index + 1), 8.25, y + .145, .39, .39, { size: 15, font: bold, color: brand.violet, align: 'center' });
+    words(cover, label, 8.99, y + .06, 2.98, .57, { size: 19, font: bold });
+  }
+
+  for (const [index, section] of slides.entries()) {
+    const page = pdf.addPage([width, height]);
+    box(page, 0, 0, 13.333, 7.5, brand.paper);
+    words(page, section.title, .75, .52, 11.83, 1.05, { size: 35, font: bold });
+    const flow = section.points[0].split('→').map((step) => step.trim());
+    const process = flow.length >= 2 && flow.length <= 4 && flow.every((step) => step.length < 54);
+    if (process) {
+      const spacing = .34;
+      const span = (11.83 - spacing * (flow.length - 1)) / flow.length;
+      for (const [stepIndex, step] of flow.entries()) {
+        const x = .75 + stepIndex * (span + spacing);
+        box(page, x, 1.8, span, 1.73, stepIndex % 2 ? 'E4F2EB' : brand.tint);
+        page.drawCircle({ x: (x + .425) * unit, y: height - 2.235 * unit, size: .215 * unit, color: hex(brand.violet) });
+        words(page, String(stepIndex + 1), x + .21, 2.02, .43, .43, { size: 15, font: bold, color: 'FFFFFF', align: 'center' });
+        words(page, step, x + .22, 2.56, span - .44, .74, { size: 22, font: bold });
+      }
+    }
+    const points = process ? section.points.slice(1) : section.points;
+    const start = process ? 3.84 : 1.8;
+    const row = Math.min(process ? 1.42 : 1.58, (6.66 - start) / Math.max(1, points.length));
+    for (const [pointIndex, point] of points.entries()) {
+      const y = start + pointIndex * row;
+      box(page, .75, y, 11.83, row - .14, process && pointIndex === points.length - 1 ? 'E4F2EB' : 'FFFFFF', 'DDD5EC');
+      if (!process) words(page, String(pointIndex + 1).padStart(2, '0'), 1.01, y + .03, .53, row - .2, { size: 18, font: bold, color: brand.violet });
+      const x = process ? 1.02 : 1.64;
+      words(page, point.replace(/→/g, '-'), x, y + .035, 12.28 - x, row - .21, { size: 21 });
+    }
+    box(page, .7, 6.83, .46, .46, brand.midnight);
+    page.drawImage(mark, { x: .76 * unit, y: height - 7.23 * unit, width: .34 * unit, height: .34 * unit });
+    words(page, String(index + 2), 11.91, 6.94, .65, .23, { size: 12, color: brand.muted, align: 'right' });
+  }
+  return Buffer.from(await pdf.save());
+}
+
+// The editable deck and its student preview are always produced together from one reviewed plan.
+export async function presentationPair(course, deck) {
+  const stem = deck.title.replace(/[\u0000-\u001f\u007f/\\]/g, '').trim().slice(0, 120) || 'Academy presentation';
+  const [buffer, preview] = await Promise.all([
+    presentation(course, deck.title, deck.slides), slidePreview(course, deck.title, deck.slides),
+  ]);
+  return {
+    deck: { name: stem + '.pptx', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', buffer },
+    preview: { name: stem + '-slides.pdf', mimeType: 'application/pdf', buffer: preview },
+  };
 }

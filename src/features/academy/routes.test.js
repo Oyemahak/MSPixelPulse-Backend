@@ -106,6 +106,7 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
   assert.equal((await request('other-tutor', 'POST', materialsPath + '/upload', { name: 'notes.pdf', size: 12 })).code, 404);
   assert.equal((await request('tutor', 'POST', materialsPath + '/upload', { name: 'notes.html', size: 12 })).code, 415);
   const generatePath = course + '/generate-lesson';
+  await client.query('UPDATE academy.ai_settings SET hourly_request_limit=8');
   assert.equal((await request('student', 'POST', generatePath, { topic: 'Passwords' })).code, 403);
   for (let count = 0; count < 8; count += 1) {
     assert.deepEqual((await request('tutor', 'POST', generatePath, { topic: 'Folders' })).data, { instructions: 'Practice with Folders' });

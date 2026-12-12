@@ -102,14 +102,14 @@ async function issueCertificate(db, users, actor, body) {
       'SELECT id FROM academy.certificates WHERE course_id=$1 AND student_id=$2 ORDER BY issued_at DESC LIMIT 1', [courseId, studentId]);
     const { rows: [requirements] } = await client.query(`SELECT
       coalesce(e.planned_minutes,c.estimated_minutes) AS planned,
-      EXISTS(SELECT 1 FROM academy.assignments a WHERE a.course_id=$1 AND EXISTS (
+      EXISTS(SELECT 1 FROM academy.assignments a WHERE a.course_id=$1 AND a.archived_at IS NULL AND EXISTS (
         SELECT 1 FROM academy.assignment_quiz_versions q WHERE q.assignment_id=a.id)) AS has_quizzes,
       coalesce((SELECT sum(a.actual_minutes)::int FROM academy.session_attendees a JOIN academy.sessions s ON s.id=a.session_id
       WHERE a.course_id=$1 AND a.student_id=$2 AND a.attendance='present' AND s.state<>'cancelled'),0) AS delivered,
       (SELECT count(*)::int FROM academy.lessons l JOIN academy.modules m ON m.id=l.module_id WHERE m.course_id=$1) AS lessons,
       (SELECT count(*)::int FROM academy.lessons l JOIN academy.modules m ON m.id=l.module_id WHERE m.course_id=$1 AND NOT EXISTS (
         SELECT 1 FROM academy.lesson_progress p WHERE p.lesson_id=l.id AND p.user_id=$2)) AS lessons_missing,
-      (SELECT count(*)::int FROM academy.assignments a WHERE a.course_id=$1 AND NOT EXISTS (
+      (SELECT count(*)::int FROM academy.assignments a WHERE a.course_id=$1 AND a.archived_at IS NULL AND NOT a.optional AND NOT EXISTS (
         SELECT 1 FROM academy.assignment_attempts p WHERE p.assignment_id=a.id AND p.student_id=$2 AND p.status IN ('graded','completed'))) AS work_missing,
       (SELECT max(a.confirmed_at)::date::text FROM academy.session_attendees a WHERE a.course_id=$1 AND a.student_id=$2 AND a.attendance='present') AS finished
       FROM academy.enrollments e JOIN academy.courses c ON c.id=e.course_id WHERE e.course_id=$1 AND e.user_id=$2`, [courseId,studentId]);

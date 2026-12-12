@@ -24,7 +24,7 @@ const metrics = `CROSS JOIN LATERAL (
     SELECT min(p.reviewed_at) AS reviewed_at FROM academy.assignment_attempts p
     WHERE p.assignment_id=a.id AND p.student_id=e.user_id AND p.status IN ('graded','completed')
   ) practice ON NOT quiz.exists
-  WHERE a.course_id=e.course_id
+  WHERE a.course_id=e.course_id AND a.archived_at IS NULL AND NOT a.optional
 ) q
 CROSS JOIN LATERAL (
   SELECT count(*) FILTER (WHERE p.completed_at IS NULL)::int AS missing,
@@ -32,7 +32,7 @@ CROSS JOIN LATERAL (
   FROM academy.lessons l JOIN academy.modules m ON m.id=l.module_id
   LEFT JOIN academy.lesson_progress p ON p.lesson_id=l.id AND p.user_id=e.user_id
   WHERE m.course_id=e.course_id AND NOT EXISTS (
-    SELECT 1 FROM academy.assignments a WHERE a.course_id=e.course_id AND a.lesson_id=l.id
+    SELECT 1 FROM academy.assignments a WHERE a.course_id=e.course_id AND a.lesson_id=l.id AND a.archived_at IS NULL AND NOT a.optional
   )
 ) remaining`;
 
