@@ -14,7 +14,7 @@ import { healthPayload } from './lib/health.js';
 
 const app = express();
 
-// Render terminates TLS one proxy hop before the Node service. Trust exactly
+// The hosting proxy (Vercel; previously Render) terminates TLS one hop before the Node service. Trust exactly
 // that hop so express-rate-limit can safely resolve the visitor IP from
 // X-Forwarded-For without accepting an arbitrary forwarded chain.
 app.set('trust proxy', 1);
@@ -47,6 +47,23 @@ app.use('/api/auth', authLimiter);
 if (process.env.NODE_ENV !== 'production') {
   app.use(morgan('dev'));
 }
+
+// ───────────────────────────────────────────────
+// Search engines: the API is not a website. Keep every API response out of
+// search results with X-Robots-Tag, but do NOT block crawling in robots.txt —
+// Googlebot must still be able to fetch public API data while it renders
+// mspixelpulse.com pages.
+// ───────────────────────────────────────────────
+app.use((_req, res, next) => {
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  next();
+});
+
+app.get('/robots.txt', (_req, res) => {
+  res
+    .type('text/plain')
+    .send('# api.mspixelpulse.com is an API, not a website. Responses carry X-Robots-Tag: noindex.\n# Crawling stays allowed so search engines can render https://mspixelpulse.com pages.\nUser-agent: *\nAllow: /\n');
+});
 
 // ───────────────────────────────────────────────
 // Root info
