@@ -152,8 +152,8 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
   assert.equal(dayOne.code, 201);
   const dayOneMaterials = course + '/lessons/' + dayOne.data.id + '/materials';
   for (const [driveId, name, studentCanDownload] of [
-    ['day-one-presentation', 'Day 1 — Getting Comfortable with Your MacBook.pptx', true],
-    ['day-one-video-source', 'Day 1 — NotebookLM source and video instructions.docx', true],
+    ['day-one-presentation', 'Day 1 — Getting Comfortable with Your MacBook.pptx', false],
+    ['day-one-video-source', 'Day 1 — NotebookLM source and video instructions.docx', false],
     ['staff-deck', 'Staff-only presentation.pptx', false],
   ]) {
     const { data: start } = await request('tutor', 'POST', dayOneMaterials + '/upload', { name, size: 12 });

@@ -1,5 +1,6 @@
 import { AcademyError } from './database.js';
 import { httpsAcademyUrl } from './richText.js';
+import { isVisualAsset } from './visualAssets.js';
 
 const types = new Set(['single_choice', 'multiple_choice', 'true_false', 'image_choice', 'order', 'matching', 'short_answer']);
 const icons = new Set(['palette', 'type', 'image', 'layers', 'mouse-pointer', 'layout', 'pencil', 'accessibility',
@@ -16,7 +17,7 @@ function options(input, invalid) {
   const result = input.map((item) => {
     if (!plainObject(item)) invalid('check the choice labels and icons.');
     const { id, label, icon } = item;
-    if (!cleanId(id) || !cleanText(label, 180) || (icon && !icons.has(icon))) invalid('check the choice labels and icons.');
+    if (!cleanId(id) || !cleanText(label, 180) || (icon && !icons.has(icon) && !isVisualAsset(icon))) invalid('check the choice labels and icons.');
     return { id, label: label.trim(), ...(icon ? { icon } : {}) };
   });
   if (new Set(result.map(({ id }) => id)).size !== result.length) invalid('each choice needs a unique ID.');

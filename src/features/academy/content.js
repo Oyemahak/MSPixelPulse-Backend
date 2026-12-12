@@ -42,7 +42,7 @@ export async function readOutline(db, actor, courseId) {
     const states = actor.role === 'student' ? await studentProgression(client, course, actor.id) : null;
     const {rows} = await client.query(
       `SELECT m.id AS module_id, m.title AS module_title, m.description, m.description_html, m.estimated_minutes,
-        l.id, l.title, l.instructions, l.instructions_html,
+        l.id, l.title, l.instructions, l.instructions_html, l.released,
         p.completed_at,
         (SELECT count(*)::int FROM academy.materials f WHERE f.lesson_id=l.id AND f.archived_at IS NULL) AS material_count,
         (SELECT count(*)::int FROM academy.assignments a WHERE a.lesson_id=l.id AND a.course_id=m.course_id AND a.archived_at IS NULL) AS assignment_count
@@ -59,11 +59,13 @@ export async function readOutline(db, actor, courseId) {
       }
       if (row.id) {
         const state = states?.get(row.id);
+        // Students never see draft lessons, including their titles.
+        if (states && !state) { modules.get(row.module_id).onlyDrafts = true; continue; }
         modules.get(row.module_id).lessons.push({
           id: row.id, title: row.title,
           ...(!state?.locked && {
             instructions: row.instructions, instructionsHtml: row.instructions_html,
-            ...(!states && { materialCount: row.material_count, assignmentCount: row.assignment_count }),
+            ...(!states && { materialCount: row.material_count, assignmentCount: row.assignment_count, released: row.released }),
           }),
           completedAt: row.completed_at, ...state,
         });
@@ -75,7 +77,9 @@ export async function readOutline(db, actor, courseId) {
         delete module.descriptionHtml;
       }
     }
-    return {modules: Array.from(modules.values())};
+    const visible = Array.from(modules.values());
+    // A module whose lessons are all drafts is hidden too, so prepared topics are not announced early.
+    return { modules: visible.filter(({ lessons, onlyDrafts }) => !(onlyDrafts && !lessons.length)).map(({ onlyDrafts, ...module }) => module) };
   });
 }
 
@@ -100,10 +104,11 @@ export async function addLesson(db, actor, courseId, moduleId, body) {
   return transaction(db, async client => {
     await requireEditableCourse(client, actor, courseId);
     const {rows} = await client.query(
-      `INSERT INTO academy.lessons(module_id, title, instructions, position, instructions_html)
-       SELECT m.id, $3, $4, coalesce(max(l.position), 0) + 1, $5 FROM academy.modules m
+      `INSERT INTO academy.lessons(module_id, title, instructions, position, instructions_html, released)
+       SELECT m.id, $3, $4, coalesce(max(l.position), 0) + 1, $5,
+         (SELECT learning_mode <> 'guided' FROM academy.courses WHERE id = $2) FROM academy.modules m
        LEFT JOIN academy.lessons l ON l.module_id = m.id WHERE m.id = $1 AND m.course_id = $2
-       GROUP BY m.id RETURNING id, title, instructions, instructions_html AS "instructionsHtml"`,
+       GROUP BY m.id RETURNING id, title, instructions, instructions_html AS "instructionsHtml", released`,
       [childId(moduleId), courseId, title, instructions.text, instructions.html]);
     if (!rows.length) throw new AcademyError(404, 'Module not found.');
     await audit(client, actor, courseId, 'lesson.created');

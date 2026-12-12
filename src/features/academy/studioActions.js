@@ -8,10 +8,14 @@ import { publishQuiz } from './quizzes.js';
 import { validateQuizQuestions } from './quizQuestions.js';
 import { quizDraftInput, readableDraft, studioInput, validateStudioResult } from './studioContent.js';
 import {
-  approvedLessonPayload, descriptionDraftMessage, lessonDraftMessage, slidesDraftMessage,
+  approvedLessonPayload, descriptionDraftMessage, guidedLessonMessage, guidedQuizQuestions, lessonDraftMessage, slidesDraftMessage,
   validatedDescription, validatedLessonDraft, validatedSlides, validatedVisualsDraft, visualsDraftMessage,
 } from './studioChatContent.js';
 import { presentationPair } from './studioDocuments.js';
+import { guidedDeckPair, validatedDeck } from './guidedDeck.js';
+import { assetImages } from './guidedLearning.js';
+import { isVisualAsset, visualAssetKeys } from './visualAssets.js';
+import { studioContextText } from './studioContent.js';
 import { generateStudioDraft, requireStaff, studioUuid } from './studioUsage.js';
 import { actionView } from './studioChat.js';
 
@@ -85,7 +89,7 @@ async function prepareAction(db, actor, id, body, provider, signal) {
     throw new AcademyError(409, 'This change has already been applied or discarded.');
   }
   const instruction = body?.instruction == null ? action.instruction
-    : String(body.instruction).slice(0, 600).replace(/https?:\/\/\S+/gi, '').trim();
+    : String(body.instruction).slice(0, action.kind === 'guided_lesson' ? 1400 : 600).replace(/https?:\/\/\S+/gi, '').trim();
   const { kind, target } = action;
   const course = action.course_id ? await editableCourse(db, actor, action.course_id) : null;
   if (!course && kind !== 'create_course') throw new AcademyError(400, 'Choose a course for this change.');
@@ -118,6 +122,15 @@ async function prepareAction(db, actor, id, body, provider, signal) {
     previous = { text: row.text, html: row.html };
     const result = await draft({ instruction, kind: target.kind, title: row.title.slice(0, 160), current: (row.text || '').slice(0, 1500), course: course.title.slice(0, 160) },
       { kind: 'description', method: 'studioDescription', custom: { message: descriptionDraftMessage, parse: validatedDescription, problem: 'The description draft was incomplete. Try again.' } });
+    payload = result.result;
+    generationId = result.id;
+  } else if (kind === 'guided_lesson') {
+    // One request writes the slide plan and the quiz together, so every question is answered by a slide.
+    const pictures = await assetImages(db);
+    const icons = visualAssetKeys.filter((key) => pictures.has(key));
+    const result = await draft({ course: course.title.slice(0, 160), lesson: action.title.slice(0, 150), taught: instruction, icons: (icons.length ? icons : visualAssetKeys).join(', ') },
+      { kind: 'guided', method: 'studioGuidedLesson', custom: { message: guidedLessonMessage, parse: (value) => guidedLessonPayload(value, action, pictures),
+        problem: 'The lesson draft was incomplete. Describe what was taught in a little more detail and try again.' } });
     payload = result.result;
     generationId = result.id;
   } else if (kind === 'create_course') {
@@ -177,6 +190,16 @@ async function prepareAction(db, actor, id, body, provider, signal) {
 
 // ---- Edit a prepared draft -----------------------------------------------------------------
 
+// A guided lesson draft: a slide plan the deck engine can draw and five to eight quiz questions.
+function guidedLessonPayload(value, action, pictures) {
+  const usable = (key) => pictures.has(key) || (!pictures.size && isVisualAsset(key));
+  const deck = validatedDeck({ title: studioContextText(value?.title, 120) || action.title, slides: value?.slides }, usable);
+  return {
+    title: deck.title, intro: studioContextText(value?.intro, 400), deck,
+    questions: validateQuizQuestions(guidedQuizQuestions(value?.questions, (index) => `guided-${action.id.slice(0, 8)}-${index + 1}`)),
+  };
+}
+
 function reviewedPayload(action, payload) {
   const current = action.payload;
   switch (action.kind) {
@@ -197,6 +220,12 @@ function reviewedPayload(action, payload) {
     }
     case 'quiz': return { ...current, questions: validateQuizQuestions(payload?.questions) };
     case 'presentation': return validatedSlides(payload);
+    case 'guided_lesson': {
+      const title = studioContextText(payload?.title, 120), intro = studioContextText(payload?.intro, 400);
+      if (!title) throw new AcademyError(400, 'Enter the lesson name.');
+      return { ...current, title, intro, deck: validatedDeck({ ...(payload?.deck ?? current.deck), title }),
+        questions: validateQuizQuestions(payload?.questions ?? current.questions) };
+    }
     case 'create_course': return validateStudioResult(payload);
     case 'archive_materials': {
       const chosen = new Set(Array.isArray(payload?.selected) ? payload.selected : []);
@@ -440,10 +469,62 @@ async function applyPresentation(db, actor, action, drive) {
   }
 }
 
+// Creates the lesson as a private draft with its deck, slide preview and quiz in one step.
+// The lesson is not visible to students until the tutor releases it.
+async function applyGuidedLesson(db, actor, action, drive) {
+  await editableCourse(db, actor, action.course_id);
+  const { title, intro, deck, questions } = action.payload;
+  const files = await guidedDeckPair(deck, await assetImages(db));
+  const upload = drive?.upload ?? ((file) => googleDrive.uploadFile(file));
+  const parentId = await (drive?.folder ?? academyDriveStorage.folder)();
+  const ids = { deck: randomUUID(), preview: randomUUID() };
+  const uploaded = [];
+  try {
+    for (const key of ['deck', 'preview']) {
+      const remote = await upload({ name: files[key].name, parentId, buffer: files[key].buffer, mimeType: files[key].mimeType,
+        appProperties: { academyMaterialId: ids[key], academyActionId: action.id } });
+      uploaded.push(remote.id);
+    }
+    const view = await transaction(db, async (client) => {
+      const locked = await ownAction(client, actor, action.id, true);
+      if (locked.state === 'applied') return { reused: actionView(locked) };
+      if (locked.state !== 'ready') throw new AcademyError(409, 'This change cannot be applied in its current state.');
+      await editableCourse(client, actor, action.course_id, true);
+      const { rows: [module] } = await client.query(
+        `INSERT INTO academy.modules(course_id,title,position)
+         SELECT $1,$2,coalesce(max(position),0)+1 FROM academy.modules WHERE course_id=$1 RETURNING id`, [action.course_id, title.slice(0, 160)]);
+      const { rows: [lesson] } = await client.query(
+        `INSERT INTO academy.lessons(module_id,title,instructions,position,released) VALUES($1,$2,$3,1,false) RETURNING id`,
+        [module.id, title.slice(0, 160), intro || 'A short revision of what we learned together.']);
+      const insert = `INSERT INTO academy.materials(id,lesson_id,drive_file_id,name,mime_type,size_bytes,uploaded_by,presentation_id)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)`;
+      await client.query(insert, [ids.deck, lesson.id, uploaded[0], files.deck.name, files.deck.mimeType, files.deck.buffer.length, actor.id, null]);
+      await client.query(insert, [ids.preview, lesson.id, uploaded[1], files.preview.name, files.preview.mimeType, files.preview.buffer.length, actor.id, ids.deck]);
+      const { rows: [assignment] } = await client.query(
+        `INSERT INTO academy.assignments(course_id,title,instructions,max_marks,lesson_id) VALUES($1,$2,$3,100,$4) RETURNING id`,
+        [action.course_id, (title.slice(0, 140) + ' — quick quiz'), 'A few friendly questions about what we learned. Take your time.', lesson.id]);
+      const quiz = await publishQuiz(client, actor, action.course_id, assignment.id, { questions, versionId: null });
+      const outcome = { moduleId: module.id, lessonId: lesson.id, deckId: ids.deck, previewId: ids.preview, assignmentId: assignment.id, versionId: quiz.id, slides: files.slideCount, released: false };
+      const { rows: [saved] } = await client.query(
+        `UPDATE academy.ai_actions SET state='applied', applied_at=now(), outcome=$2 WHERE id=$1 RETURNING *`, [action.id, JSON.stringify(outcome)]);
+      await audit(client, actor, action.course_id, 'ai.guided_lesson.created');
+      return { view: actionView(saved) };
+    });
+    if (view.reused) throw Object.assign(new Error('reused'), { reused: view.reused });
+    return view.view;
+  } catch (error) {
+    const remove = drive?.remove ?? ((fileId) => googleDrive.deleteFile(fileId));
+    await Promise.all(uploaded.map((fileId) => Promise.resolve(remove(fileId)).catch(() => {})));
+    if (error.reused) return error.reused;
+    throw error;
+  }
+}
+
 async function changeAction(db, actor, id, body, restore, drive) {
   if (body?.confirm !== true) throw new AcademyError(400, 'Review the change and confirm before continuing.');
   const preview = await ownAction(db, actor, id);
   if (!restore && preview.kind === 'presentation' && preview.state === 'ready') return applyPresentation(db, actor, preview, drive);
+  if (!restore && preview.kind === 'guided_lesson' && preview.state === 'ready') return applyGuidedLesson(db, actor, preview, drive);
   return transaction(db, async (client) => {
     const action = await ownAction(client, actor, id, true);
     const next = restore ? 'restored' : 'applied';
