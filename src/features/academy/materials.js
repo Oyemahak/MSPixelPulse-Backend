@@ -15,17 +15,29 @@ const fileTypes = new Map([
   ['png', 'image/png'], ['webp', 'image/webp'], ['mp4', 'video/mp4'],
   ['gif', 'image/gif'], ['heic', 'image/heic'], ['heif', 'image/heif'],
   ['mp3', 'audio/mpeg'], ['m4a', 'audio/mp4'], ['wav', 'audio/wav'],
-  ['pptx', pptxType],
+  ['pptx', pptxType], ['vtt', 'text/vtt'],
   ['docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
 ]);
 const materialFields = 'id, name, mime_type AS "mimeType", size_bytes AS "size"';
 const presentationFields = materialFields + ', presentation_id AS "presentationFor"';
-const previewType = /^(application\/pdf|image\/(jpeg|png|webp|gif)|video\/mp4|audio\/(mpeg|mp4|wav))$/;
+const previewType = /^(application\/pdf|image\/(jpeg|png|webp|gif)|video\/mp4|audio\/(mpeg|mp4|wav)|text\/vtt)$/;
+// A lesson's revision video is recognised by file name, like the slide preview: "<lesson>-video.mp4" (wide),
+// "-video-tall.mp4" (for phones held upright), "-captions.vtt" and "-poster.jpg" / "-poster-tall.jpg".
+const mediaRoles = [
+  ['video', 'video/mp4', /-video\.mp4$/i], ['video-tall', 'video/mp4', /-video-tall\.mp4$/i],
+  ['captions', 'text/vtt', /-captions\.vtt$/i], ['poster', 'image/jpeg', /-poster\.jpe?g$/i], ['poster-tall', 'image/jpeg', /-poster-tall\.jpe?g$/i],
+];
+export function mediaRole(file) {
+  return mediaRoles.find(([, mimeType, name]) => (file.mimeType ?? file.mime_type) === mimeType && name.test(file.name ?? ''))?.[0] ?? null;
+}
+const streamType = /^(video\/mp4|audio\/(mpeg|mp4|wav))$/;
+const mediaChunk = 2 * 1024 * 1024;
 const isPresentation = (file) => file.mimeType === 'application/pdf' && (file.presentationFor || /-slides\.pdf$/i.test(file.name));
 function fileView({ presentationFor, ...file }, student = false) {
   return {
     ...file,
     ...(isPresentation({ ...file, presentationFor }) ? { presentation: true } : {}),
+    ...(mediaRole(file) ? { role: mediaRole(file) } : {}),
     ...(!student && presentationFor ? { presentationFor } : {}),
   };
 }
@@ -43,6 +55,7 @@ export const academyDriveStorage = {
   start: (options) => googleDrive.createResumableUploadSession(options),
   metadata: (id) => googleDrive.getMetadata(id),
   download: (id) => googleDrive.downloadStream(id),
+  downloadRange: (id, start, end) => googleDrive.downloadRange(id, start, end),
 };
 
 async function authorizeUpload(db, actor, courseId, lessonId, lock = false) {
@@ -59,8 +72,10 @@ function uploadFields(body, scope) {
   if (!name.includes('.') || !mimeType || name.length > 180) {
     throw new AcademyError(415, 'Choose a PDF, PowerPoint, Word document, supported image, audio or MP4 file.');
   }
-  if (!Number.isInteger(size) || size < 1 || size > 50 * 1024 * 1024) {
-    throw new AcademyError(413, 'Choose a file up to 50 MB.');
+  // Lesson videos go straight from the browser to Drive and are streamed back in small pieces, so they may be larger.
+  const video = scope === 'academy-material' && mimeType === 'video/mp4';
+  if (!Number.isInteger(size) || size < 1 || size > (video ? 300 : 50) * 1024 * 1024) {
+    throw new AcademyError(413, video ? 'Choose a video up to 300 MB.' : 'Choose a file up to 50 MB.');
   }
   return { name, size, mimeType };
 }
@@ -186,9 +201,13 @@ export function registerMaterials(router, database, handle, drive = academyDrive
       const activeDecks = new Set(rows.filter((file) => file.mimeType === pptxType).map((file) => file.id));
       const available = student ? rows.filter((file) => !file.presentationFor || activeDecks.has(file.presentationFor)) : rows;
       const presentation = student && available.find(isPresentation);
-      // Guided courses give students the slide preview only. Editable decks, notes and source files stay with staff.
+      // Guided courses give students the slide preview and the lesson's revision video (with its captions and poster).
+      // Editable decks, notes and source files stay with staff.
       const guided = course.learningMode === 'guided';
-      return available.filter((file) => !student || (guided ? file.id === presentation?.id
+      const media = new Map();
+      for (const file of available) if (mediaRole(file) && !media.has(mediaRole(file))) media.set(mediaRole(file), file.id);
+      const lessonMedia = new Set(media.values());
+      return available.filter((file) => !student || (guided ? file.id === presentation?.id || lessonMedia.has(file.id)
         : file.url || (presentation ? file.id === presentation.id : previewType.test(file.mimeType))))
         .map(({ url, ...file }) => url ? { ...fileView(file, student), url } : fileView(file, student));
     });
@@ -314,7 +333,10 @@ export function registerMaterials(router, database, handle, drive = academyDrive
       if (!file?.drive_file_id) throw new AcademyError(404, 'File not found.');
       if (req.academyActor.role === 'student') {
         const slides = file.mime_type === 'application/pdf' && (file.presentation_id || /-slides\.pdf$/i.test(file.name));
-        const allowed = course.learningMode === 'guided' ? mode === 'preview' && slides : previewType.test(file.mime_type);
+        // Guided lessons: slides, captions and posters open inline; the video itself is delivered through its stream link.
+        const allowed = course.learningMode === 'guided'
+          ? mode === 'preview' && (slides || ['captions', 'poster', 'poster-tall'].includes(mediaRole(file)))
+          : previewType.test(file.mime_type);
         if (!allowed) throw new AcademyError(404, 'File not found.');
       }
       if (mode === 'preview' && !previewType.test(file.mime_type)) throw new AcademyError(415, 'A preview is unavailable for this file.');
@@ -324,6 +346,60 @@ export function registerMaterials(router, database, handle, drive = academyDrive
     else res.set('Content-Disposition','inline').set('X-Content-Type-Options','nosniff').type(file.mime_type);
     if (req.method === 'HEAD') return res.end();
     const stream = await drive.download(file.drive_file_id);
+    await pipeline(stream, res);
+  }));
+
+  // A video or audio file plays from a short-lived private address, because a media player cannot send the sign-in header.
+  router.post(path + '/:materialId/stream', handle(async (req, res) => {
+    const { courseId, lessonId, materialId } = req.params;
+    const actor = req.academyActor;
+    const file = await transaction(database(), async (client) => {
+      await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+      const course = await requireCourse(client, actor, courseId);
+      await requireLesson(client, courseId, lessonId);
+      await requireLessonProgression(client, actor, course, lessonId);
+      const { rows: [file] } = await client.query(
+        'SELECT id,drive_file_id,name,mime_type FROM academy.materials WHERE id=$1 AND lesson_id=$2 AND archived_at IS NULL', [childId(materialId), lessonId]);
+      if (!file?.drive_file_id || !streamType.test(file.mime_type)) throw new AcademyError(404, 'File not found.');
+      if (actor.role === 'student' && course.learningMode === 'guided' && !['video', 'video-tall'].includes(mediaRole(file))) {
+        throw new AcademyError(404, 'File not found.');
+      }
+      return file;
+    });
+    const seconds = 6 * 60 * 60;
+    const token = signDriveUploadCompletion({ materialId: file.id, userId: actor.id, staff: actor.role !== 'student' }, seconds, 'academy-media');
+    res.json({ path: '/academy/media/' + token, expiresAt: new Date(Date.now() + seconds * 1000).toISOString() });
+  }));
+}
+
+// Delivers a video or audio file in small byte ranges to the holder of a stream link. Each request checks that the
+// file is still available to that person; the file's storage address is never sent to the browser.
+export function registerMediaStream(router, database, handle, drive = academyDriveStorage) {
+  router.get('/media/:token', handle(async (req, res) => {
+    const grant = verifyDriveUploadCompletion(req.params.token, 'academy-media');
+    if (!grant) throw new AcademyError(404, 'File not found.');
+    const { rows: [file] } = await database().query(
+      `SELECT material.drive_file_id,material.mime_type,material.size_bytes FROM academy.materials material
+       JOIN academy.lessons lesson ON lesson.id=material.lesson_id JOIN academy.modules module ON module.id=lesson.module_id
+       WHERE material.id=$1 AND material.archived_at IS NULL AND ($2 OR (lesson.released AND EXISTS (
+         SELECT 1 FROM academy.enrollments enrollment
+         WHERE enrollment.course_id=module.course_id AND enrollment.user_id=$3 AND enrollment.status='active')))`,
+      [grant.materialId, grant.staff === true, grant.userId]);
+    const total = Number(file?.size_bytes);
+    if (!file?.drive_file_id || !streamType.test(file.mime_type) || !(total > 0)) throw new AcademyError(404, 'File not found.');
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.get('range') ?? '');
+    const wanted = Boolean(range && (range[1] || range[2]));
+    let start = 0, end = total - 1;
+    if (wanted && !range[1]) start = Math.max(0, total - Number(range[2]));
+    else if (wanted) { start = Number(range[1]); if (range[2]) end = Math.min(end, Number(range[2])); }
+    res.set({ 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=3600', 'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff' });
+    if (start > end || start >= total) return res.status(416).set('Content-Range', `bytes */${total}`).end();
+    // A range request receives at most one small piece; the player asks for the next piece by itself.
+    if (wanted) end = Math.min(end, start + mediaChunk - 1);
+    res.type(file.mime_type).set('Content-Length', String(end - start + 1));
+    if (wanted) res.status(206).set('Content-Range', `bytes ${start}-${end}/${total}`);
+    if (req.method === 'HEAD') return res.end();
+    const stream = wanted ? await drive.downloadRange(file.drive_file_id, start, end) : await drive.download(file.drive_file_id);
     await pipeline(stream, res);
   }));
 }

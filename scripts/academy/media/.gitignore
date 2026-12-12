@@ -1,0 +1,16 @@
+# Everything a local build creates stays out of Git: the voice model, the private Python, caches, scratch files,
+# the machine's own settings and every finished sound or video.
+.venv/
+.python/
+.uv-cache/
+.hf-cache/
+kokoro-model/
+whisper-model/
+work/
+samples/
+brand/
+media.config.json
+*.mp4
+*.wav
+*.m4a
+*.vtt

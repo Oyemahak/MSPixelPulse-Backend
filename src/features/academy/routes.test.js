@@ -92,6 +92,12 @@ test('Academy course lifecycle uses PostgreSQL and scopes every role', async t =
   assert.equal(lesson.code, 201);
   const lessonPath = course + '/lessons/' + lesson.data.id;
   const materialsPath = lessonPath + '/materials';
+  // Lesson videos may be larger than other files; captions are accepted as text.
+  const megabyte = 1024 * 1024;
+  assert.equal((await request('tutor', 'POST', materialsPath + '/upload', { name: 'notes.pdf', size: 51 * megabyte })).code, 413);
+  assert.equal((await request('tutor', 'POST', materialsPath + '/upload', { name: 'lesson-video.mp4', size: 280 * megabyte })).code, 200);
+  assert.equal((await request('tutor', 'POST', materialsPath + '/upload', { name: 'lesson-video.mp4', size: 301 * megabyte })).code, 413);
+  assert.equal((await request('tutor', 'POST', materialsPath + '/upload', { name: 'lesson-captions.vtt', size: 900 })).data.mimeType, 'text/vtt');
   const upload = await request('tutor', 'POST', materialsPath + '/upload', { name: 'notes.pdf', size: 12 });
   assert.equal(upload.code, 200);
   assert.equal(upload.data.mimeType, 'application/pdf');

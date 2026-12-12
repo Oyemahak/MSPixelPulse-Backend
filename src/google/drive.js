@@ -192,6 +192,14 @@ export class GoogleDriveService {
     return response.data;
   }
 
+  // Reads one byte range of a file, so large media can be delivered in small pieces.
+  async downloadRange(fileId, start, end) {
+    const drive = await this.drive();
+    const response = await withGoogleRetry(() => drive.files.get({ fileId, alt: 'media', supportsAllDrives: true },
+      { responseType: 'stream', headers: { Range: `bytes=${start}-${end}` } }));
+    return response.data;
+  }
+
   async renameFile(fileId, name) {
     const drive = await this.drive();
     const response = await withGoogleRetry(() => drive.files.update({

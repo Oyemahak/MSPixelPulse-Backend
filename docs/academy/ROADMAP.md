@@ -7,9 +7,13 @@
 3. Extend reviewed AI workflows to structured lesson blocks and paired
    PowerPoint and slide-preview replacements. Extend PDF export font coverage.
 4. Keep keyboard, responsive and live role-based verification current.
-5. Guided Learning: add an optional short revision video once a licensed
-   narration and private video delivery are available; replace illustrated
-   Screenshot, Photos and iPhone Mirroring slides with real captures made in
-   a clean demonstration account; rebuild each later lesson after it is taught.
+5. Guided Learning: replace illustrated Screenshot, Photos and iPhone
+   Mirroring pictures with real captures made in a clean demonstration
+   account; rebuild each later lesson, with its revision video, after it is
+   taught.
+6. Revision video: keep the stopping point and the preferred way of learning
+   in the account instead of the browser (needs a small migration); show the
+   chapter list beside the player; let the owner listen to and approve the
+   narration voice for each new lesson before release.
 
 See the [owner guide](OWNER_GUIDE.md) for supported workflows and deployment.

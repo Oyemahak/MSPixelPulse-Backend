@@ -14,6 +14,9 @@ import { guidedDeckPair } from './guidedDeck.js';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
 test('a guided course gives students one slide preview, hides drafts, remembers the slide and collects optional feedback', async (t) => {
+  const previousSecret = process.env.JWT_SECRET;
+  process.env.JWT_SECRET = 'academy-guided-fixture-signing-key';
+  t.after(() => { if (previousSecret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = previousSecret; });
   const engine = new PGlite();
   t.after(() => engine.close());
   const client = { query: (sql, values) => values || !sql.includes(';') ? engine.query(sql, values ?? []) : engine.exec(sql), release() {} };
@@ -25,8 +28,10 @@ test('a guided course gives students one slide preview, hides drafts, remembers 
   app.use(express.json(), academyRouter({
     authenticate(req, _res, next) { req.user = actors[req.get('authorization')]; next(); }, database: () => db,
     users: { findById: async (id) => ({ id, name: id === 'student' ? 'Sam Sample' : 'Staff' }) },
-    drive: { download: async () => Readable.from([Buffer.from('%PDF-1.4 fixture')]) },
+    drive: { download: async () => Readable.from([Buffer.from('%PDF-1.4 fixture')]),
+      downloadRange: async (id, start, end) => { ranges.push([id, start, end]); return Readable.from([Buffer.alloc(end - start + 1, 7)]); } },
   }));
+  const ranges = [];
   const server = await new Promise((resolve) => { const listener = app.listen(0, '127.0.0.1', () => resolve(listener)); });
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const call = async (actor, path, method = 'GET', body) => {
@@ -96,6 +101,45 @@ test('a guided course gives students one slide preview, hides drafts, remembers 
   assert.equal((await call(tutor, `${materials}/${deck}/download`)).status, 200);
   assert.deepEqual((await call(student, `${base}/assignments`)).body.assignments.map(({ id }) => id), [quiz.id]);
 
+  // The lesson's revision video, captions and poster reach the student; the video only through a private stream link.
+  const video = await file(first.id, 'Day 1-video.mp4', 'video/mp4'), tall = await file(first.id, 'Day 1-video-tall.mp4', 'video/mp4');
+  const captions = await file(first.id, 'Day 1-captions.vtt', 'text/vtt'), poster = await file(first.id, 'Day 1-poster.jpg', 'image/jpeg');
+  const clip = await file(first.id, 'Class recording.mp4', 'video/mp4');
+  await db.query('UPDATE academy.materials SET size_bytes=5000000 WHERE id=$1', [video]);
+  const roles = Object.fromEntries((await call(student, materials)).body.materials.map(({ id, role, presentation }) => [role ?? (presentation ? 'slides' : 'other'), id]));
+  assert.deepEqual(roles, { slides: preview, video, 'video-tall': tall, captions, poster });
+  assert.equal((await call(student, `${materials}/${captions}/preview`)).status, 200);
+  assert.equal((await call(student, `${materials}/${poster}/preview`)).status, 200);
+  for (const [id, mode] of [[video, 'download'], [video, 'preview'], [captions, 'download'], [clip, 'preview']]) {
+    assert.equal((await call(student, `${materials}/${id}/${mode}`)).status, 404, `${mode} must be refused`);
+  }
+  for (const id of [deck, notes, clip, captions]) assert.equal((await call(student, `${materials}/${id}/stream`, 'POST', {})).status, 404);
+  assert.equal((await call(tutor, `${materials}/${clip}/stream`, 'POST', {})).status, 200);
+  const link = (await call(student, `${materials}/${video}/stream`, 'POST', {})).body;
+  assert.match(link.path, /^\/academy\/media\/[\w.-]+$/);
+  const media = (range) => fetch(`http://127.0.0.1:${server.address().port}${link.path.replace('/academy', '')}`, { headers: range ? { range } : {} });
+  const piece = await media('bytes=0-');
+  assert.equal(piece.status, 206);
+  assert.equal(piece.headers.get('content-range'), 'bytes 0-2097151/5000000');
+  assert.equal(piece.headers.get('content-type'), 'video/mp4');
+  assert.equal((await piece.arrayBuffer()).byteLength, 2097152);
+  const last = await media('bytes=4999000-');
+  assert.equal(last.headers.get('content-range'), 'bytes 4999000-4999999/5000000');
+  assert.equal((await last.arrayBuffer()).byteLength, 1000);
+  assert.equal((await media('bytes=-500')).headers.get('content-range'), 'bytes 4999500-4999999/5000000');
+  assert.equal((await media('bytes=5000000-')).status, 416);
+  assert.deepEqual(ranges.at(-1), ['drive-' + video, 4999500, 4999999]);
+  assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/media/not-a-grant`)).status, 404);
+  // The link stops working when the lesson is held back or the file is archived.
+  await call(tutor, `${base}/lessons/${first.id}/release`, 'PUT', { released: false });
+  assert.equal((await media('bytes=0-')).status, 404);
+  await call(tutor, `${base}/lessons/${first.id}/release`, 'PUT', { released: true });
+  assert.equal((await media('bytes=0-99')).status, 206);
+  await db.query('UPDATE academy.materials SET archived_at=now() WHERE id=ANY($1)', [[video, tall, captions, poster, clip]]);
+  assert.equal((await media('bytes=0-99')).status, 404);
+  assert.equal((await call(tutor, `${base}/lessons/${first.id}/media-plan`)).status, 404);
+  assert.equal((await call(student, `${base}/lessons/${first.id}/media-plan`)).status, 403);
+
   // Draft lessons are refused on every direct route.
   for (const path of [`/lessons/${draft.id}/materials`, `/lessons/${draft.id}/blocks`, `/lessons/${draft.id}/position`, `/assignments/${draftQuiz.id}/quiz`]) {
     assert.equal((await call(student, base + path)).status, 404, path);
@@ -123,12 +167,16 @@ test('a guided course gives students one slide preview, hides drafts, remembers 
   assert.equal((await call(student, `${base}/lessons/${first.id}/feedback`, 'PUT', { feeling: 'bored' })).status, 400);
   assert.equal((await call(student, `${base}/lessons/${first.id}/feedback`, 'PUT', { feeling: 'loved' })).body.feedback.feeling, 'loved');
   const saved = await call(student, `${base}/lessons/${first.id}/feedback`, 'PUT', { nextSession: 'excited', note: 'More about photos please.' });
-  assert.deepEqual(saved.body.feedback, { feeling: 'loved', nextSession: 'excited', note: 'More about photos please.' });
+  assert.deepEqual(saved.body.feedback, { feeling: 'loved', nextSession: 'excited', note: 'More about photos please.', method: null });
+  assert.equal((await call(student, `${base}/lessons/${first.id}/feedback`, 'PUT', { method: 'audio' })).status, 400);
+  assert.equal((await call(student, `${base}/lessons/${first.id}/feedback`, 'PUT', { method: 'video' })).body.feedback.method, 'video');
+  assert.equal((await call(student, `${base}/lessons/${first.id}/feedback`)).body.feedback.feeling, 'loved');
   assert.equal((await call(student, `${base}/feedback`)).status, 403);
   const summary = (await call(tutor, `${base}/feedback`)).body.feedback;
   assert.equal(summary.length, 1);
   assert.equal(summary[0].studentName, 'Sam Sample');
   assert.equal(summary[0].lessonTitle, 'Day 1');
+  assert.equal(summary[0].method, 'video');
 
   // Releasing the next lesson opens it at once, because the earlier quiz is already complete.
   assert.equal((await call(tutor, `${base}/lessons/${draft.id}/release`, 'PUT', { released: true })).status, 200);
@@ -246,6 +294,11 @@ test('Studio turns a teaching summary into one draft lesson with slides, preview
   const base = `/courses/${course.id}`, lessonId = applied.body.action.outcome.lessonId;
   assert.deepEqual((await call(student, `${base}/outline`)).body.modules, []);
   assert.equal((await call(student, `${base}/lessons/${lessonId}/materials`)).status, 404);
+  // The slide plan and narration stay available to staff for building the revision video on the tutor's computer.
+  const plan = (await call(tutor, `${base}/lessons/${lessonId}/media-plan`)).body;
+  assert.equal(plan.narration.length, plan.deck.slides.length);
+  assert.equal(plan.materials.length, 2);
+  assert.equal((await call(student, `${base}/lessons/${lessonId}/media-plan`)).status, 403);
   assert.equal((await call(tutor, `${base}/lessons/${lessonId}/release`, 'PUT', { released: true })).status, 200);
   const lesson = (await call(student, `${base}/outline`)).body.modules[0].lessons[0];
   assert.equal(lesson.title, 'Day 2 — Organizing Your Photos');
