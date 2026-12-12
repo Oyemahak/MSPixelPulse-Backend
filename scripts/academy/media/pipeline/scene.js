@@ -21,6 +21,14 @@
     frame.style.setProperty('--stage-top', tall ? '116px' : '126px');
     frame.style.setProperty('--stage-bottom', tall ? '62px' : '64px');
     if (data.visualAspect) frame.style.setProperty('--visual-aspect', data.visualAspect);
+    // Optional: keep the bottom part of the frame (a fraction of its height) free of anything to read, because a phone's
+    // own full-screen player draws captions there and video players show their controls there. Off unless asked for.
+    const safe = Math.min(0.3, Math.max(0, Number(data.safeBottom) || 0));
+    if (safe) {
+      frame.dataset.safe = '';
+      frame.style.setProperty('--stage-top', tall ? '104px' : '108px');
+      frame.style.setProperty('--stage-bottom', Math.ceil(window.innerHeight * safe) + 'px');
+    }
     document.querySelector('.brand i').style.backgroundImage = `url("${options.logo}")`;
     document.querySelector('.brand span').textContent = data.brand || '';
     let visual = null;

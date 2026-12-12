@@ -22,10 +22,10 @@ const materialFields = 'id, name, mime_type AS "mimeType", size_bytes AS "size"'
 const presentationFields = materialFields + ', presentation_id AS "presentationFor"';
 const previewType = /^(application\/pdf|image\/(jpeg|png|webp|gif)|video\/mp4|audio\/(mpeg|mp4|wav)|text\/vtt)$/;
 // A lesson's revision video is recognised by file name, like the slide preview: "<lesson>-video.mp4" (wide),
-// "-video-tall.mp4" (for phones held upright), "-captions.vtt" and "-poster.jpg" / "-poster-tall.jpg".
+// "-video-tall.mp4" (for phones held upright), "-captions.vtt", "-chapters.vtt" and "-poster.jpg" / "-poster-tall.jpg".
 const mediaRoles = [
   ['video', 'video/mp4', /-video\.mp4$/i], ['video-tall', 'video/mp4', /-video-tall\.mp4$/i],
-  ['captions', 'text/vtt', /-captions\.vtt$/i], ['poster', 'image/jpeg', /-poster\.jpe?g$/i], ['poster-tall', 'image/jpeg', /-poster-tall\.jpe?g$/i],
+  ['captions', 'text/vtt', /-captions\.vtt$/i], ['chapters', 'text/vtt', /-chapters\.vtt$/i], ['poster', 'image/jpeg', /-poster\.jpe?g$/i], ['poster-tall', 'image/jpeg', /-poster-tall\.jpe?g$/i],
 ];
 export function mediaRole(file) {
   return mediaRoles.find(([, mimeType, name]) => (file.mimeType ?? file.mime_type) === mimeType && name.test(file.name ?? ''))?.[0] ?? null;
@@ -333,9 +333,9 @@ export function registerMaterials(router, database, handle, drive = academyDrive
       if (!file?.drive_file_id) throw new AcademyError(404, 'File not found.');
       if (req.academyActor.role === 'student') {
         const slides = file.mime_type === 'application/pdf' && (file.presentation_id || /-slides\.pdf$/i.test(file.name));
-        // Guided lessons: slides, captions and posters open inline; the video itself is delivered through its stream link.
+        // Guided lessons: slides, captions, chapters and posters open inline; the video itself is delivered through its stream link.
         const allowed = course.learningMode === 'guided'
-          ? mode === 'preview' && (slides || ['captions', 'poster', 'poster-tall'].includes(mediaRole(file)))
+          ? mode === 'preview' && (slides || ['captions', 'chapters', 'poster', 'poster-tall'].includes(mediaRole(file)))
           : previewType.test(file.mime_type);
         if (!allowed) throw new AcademyError(404, 'File not found.');
       }

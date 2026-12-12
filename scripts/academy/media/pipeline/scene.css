@@ -104,3 +104,47 @@ body { font-family: "Inter", Arial, sans-serif; color: var(--ink); -webkit-font-
 [data-format="tall"] .card { gap: 22px; padding: 36px; }
 [data-format="tall"] .card img { width: 170px; height: 170px; }
 [data-format="tall"] .card h3 { font-size: 70px; }
+
+/* Safe bottom band (scenes.json "safeBottom"): the stage ends above it, so pictures, text, keys and labels are
+   smaller and sit higher. Only the background and the thin chapter progress line remain in the band. */
+[data-safe] .split { grid-template-columns: 1150px 1fr; gap: 50px; }
+[data-safe] .vwrap { gap: 10px; }
+[data-safe] .info .panel { gap: 22px; }
+[data-safe] .info .appicon { width: 112px; height: 112px; }
+[data-safe] .info h2 { font-size: 58px; }
+[data-safe] .info p { font-size: 36px; }
+[data-safe] .list { gap: 10px; }
+[data-safe] .list div { font-size: 34px; padding: 11px 20px; }
+[data-safe] .list div i { width: 48px; height: 48px; font-size: 27px; }
+[data-safe] .list div img { width: 50px; height: 50px; }
+[data-safe] .title { gap: 24px; }
+[data-safe] .title h1 { font-size: 92px; }
+[data-safe] .title.compact h1 { font-size: 72px; }
+[data-safe] .title p { font-size: 40px; }
+[data-safe] .title .icons img { width: 100px; height: 100px; }
+[data-safe] .title .items { gap: 12px 34px; }
+[data-safe] .title .items div { font-size: 32px; padding: 11px 20px; }
+[data-safe] .title .items img { width: 50px; height: 50px; }
+[data-safe][data-format="wide"] .key { min-width: 92px; height: 92px; }
+[data-safe][data-format="wide"] .key b { font-size: 40px; }
+/* Upright frame: the picture is a little narrower, so the explanation below it still has room. */
+[data-safe][data-format="tall"] .split { grid-template-columns: 1fr; gap: 22px; }
+[data-safe][data-format="tall"] .visual { width: 90%; margin-inline: auto; }
+[data-safe][data-format="tall"] .vcap { width: 90%; margin-inline: auto; padding-left: 4px; }
+[data-safe][data-format="tall"] .info .panel { gap: 18px; padding-top: 0; }
+[data-safe][data-format="tall"] .info .appicon { width: 88px; height: 88px; }
+[data-safe][data-format="tall"] .info h2 { font-size: 60px; }
+[data-safe][data-format="tall"] .info p { font-size: 40px; }
+[data-safe][data-format="tall"] .list div { font-size: 36px; padding: 9px 18px; }
+[data-safe][data-format="tall"] .list.long { gap: 5px; }
+[data-safe][data-format="tall"] .list.long div { font-size: 31px; padding: 5px 16px; }
+[data-safe][data-format="tall"] .list.long div i { width: 40px; height: 40px; font-size: 23px; }
+[data-safe][data-format="tall"] .list.long div img { width: 42px; height: 42px; }
+[data-safe][data-format="tall"] .key { min-width: 104px; height: 104px; }
+[data-safe][data-format="tall"] .key b { font-size: 46px; }
+[data-safe][data-format="tall"] .title h1 { font-size: 80px; }
+[data-safe][data-format="tall"] .title.compact h1 { font-size: 64px; }
+[data-safe][data-format="tall"] .title p { font-size: 40px; }
+[data-safe][data-format="tall"] .title .items { gap: 9px; }
+[data-safe][data-format="tall"] .title .items div { font-size: 32px; padding: 9px 18px; }
+[data-safe][data-format="tall"] .title .items img { width: 46px; height: 46px; }
