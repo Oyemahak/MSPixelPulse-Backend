@@ -1,6 +1,7 @@
 // Builds a narrated lesson video from one scenes.json, entirely on this computer:
 //   node build-lesson-video.mjs <scenes.json> <output-folder> [--config media.config.json] [--formats wide,tall] [--work folder]
 // Steps: narration (Kokoro, cached per beat) → frames (headless Chrome) → MP4 (ffmpeg) + captions, chapters, posters, manifest.
+// Add --captions-only to stop after the narration, captions and chapter files (no frames or video).
 // Every step is repeatable; unchanged narration and frames are reused, so a rerun after a small edit is quick.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -16,6 +17,7 @@ const option = (name, fallback) => { const at = args.indexOf('--' + name); retur
 const configPath = resolve(option('config', join(here, '..', 'media.config.json')));
 const wanted = option('formats', 'wide,tall').split(',');
 const workOption = option('work', null);
+const captionsOnly = args.includes('--captions-only') && Boolean(args.splice(args.indexOf('--captions-only'), 1));
 const [scenesArg, outputArg] = args;
 if (!scenesArg || !outputArg) { console.error('Usage: build-lesson-video.mjs <scenes.json> <output-folder> [--config file] [--formats wide,tall] [--work folder]'); process.exit(1); }
 const scenesPath = resolve(scenesArg), output = resolve(outputArg);
@@ -74,6 +76,7 @@ for (const [index, beat] of beats.entries()) {
   const gap = beat.pause ?? (beat.last ? quietTime.chapter : quietTime.beat);
   beat.start = index ? cursor : 0;
   beat.clip = cursor + lead;
+  beat.trim = shift;
   beat.quiet = { from: found.from - shift, to: found.to - shift, pauses: found.pauses.map(([a, b]) => [a - shift, b - shift]) };
   beat.speech = [beat.clip + beat.quiet.from, beat.clip + beat.quiet.to];
   pcm.push(Buffer.alloc(Math.round(lead * rate) * 2), samples, Buffer.alloc(Math.round(gap * rate) * 2));
@@ -93,88 +96,134 @@ log(`timeline: ${total.toFixed(1)} s (${Math.floor(total / 60)} min ${Math.round
 
 // 3. Captions and chapters -------------------------------------------------------------------------------------------
 const stamp = (seconds) => { const ms = Math.round(seconds * 1000); const pad = (n, w = 2) => String(n).padStart(w, '0'); return `${pad(Math.floor(ms / 3600000))}:${pad(Math.floor(ms / 60000) % 60)}:${pad(Math.floor(ms / 1000) % 60)}.${pad(ms % 1000, 3)}`; };
-// Splits display text into caption-sized pieces: whole sentences where they fit, otherwise even parts broken at a comma or a space.
-function breakAt(text, target) {
-  let best = -1, cost = Infinity;
-  for (let i = 1; i < text.length - 1; i += 1) {
-    if (text[i] !== ' ') continue;
-    const penalty = Math.abs(i - target) - (/[,;:—]/.test(text[i - 1]) ? 9 : 0) + (/^(a|an|the|to|of|and|or|your|in|on|at|for)$/i.test(text.slice(0, i).split(' ').pop()) ? 4 : 0);
-    if (penalty < cost) { cost = penalty; best = i; }
+// Caption timing comes from the voice itself: tts.py saves when every spoken word starts and ends, and each caption
+// begins with its first word and ends with its last. Nothing is estimated from the length of the text.
+const lineLimit = 42;                                // characters on one caption line; a caption has at most two lines
+const plain = (text) => text.toLowerCase().replace(/[’']/g, '').match(/[a-z0-9]+/g) || [];
+const dangling = new Set(['a', 'an', 'the', 'of', 'to', 'and', 'or', 'your', 'my', 'our', 'for', 'with', 'from', 'into', 'by', 'is', 'are', 'its']);
+const joining = new Set(['and', 'or', 'but', 'then', 'so', 'when', 'if', 'because', 'which', 'that', 'while', 'where', 'with', 'without', 'such', 'unless', 'until', 'after', 'before', 'as', 'to', 'for', 'from', 'in', 'on', 'at']);
+const bare = (word) => word.toLowerCase().replace(/[^a-z0-9’']/g, '');
+const endsSentence = (word) => /[.!?]["”’)]*$/.test(word);
+const endsPhrase = (word) => /[,;:—–]["”’)]*$/.test(word);
+// Words that should not end the first line of a caption, because they belong with what follows.
+const lineDangling = new Set([...dangling, 'in', 'on', 'at', 'we', 'you', 'i', 'they', 'such', 'than', 'that', 'this', 'these', 'those', 'be', 'can', 'will', 'as', 'when', 'if', 'but', 'then', 'so']);
+// Where to break a caption into two lines: both lines fit, the lines are close in length, and the break follows the
+// phrasing. Returns the text with its line break and how awkward the best break is (0 = a natural break).
+function layout(text) {
+  if (text.length <= lineLimit) return [text, 0];
+  const parts = text.split(' ');
+  let best = -1, cost = Infinity, awkward = 0, left = 0;
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    left += parts[i].length + (i ? 1 : 0);
+    const right = text.length - left - 1;
+    const clumsy = (lineDangling.has(bare(parts[i])) && !endsPhrase(parts[i]) && !endsSentence(parts[i]) ? 12 : 0)
+      + (i === parts.length - 2 && parts[i + 1].length < 6 ? 6 : 0) + (i === 0 && parts[0].length < 6 ? 6 : 0);
+    const penalty = (Math.max(left, right) > lineLimit ? 1000 : 0) + Math.abs(left - right) / 4 + clumsy
+      - (endsSentence(parts[i]) || endsPhrase(parts[i]) ? 6 : 0) - (joining.has(bare(parts[i + 1])) ? 2 : 0);
+    if (penalty < cost) { cost = penalty; best = left; awkward = clumsy; }
   }
-  return best;
+  return best < 0 ? [text, 1000] : [text.slice(0, best) + '\n' + text.slice(best + 1), awkward];
 }
-const sentencesOf = (text) => text.split(/(?<=[.!?]["”’]?)\s+/).map((item) => item.trim()).filter(Boolean);
-const letters = (text) => text.replace(/[^A-Za-z0-9]/g, '').length + 4;
-function twoLines(text) {
-  if (text.length <= 42) return text;
-  let best = -1, cost = Infinity;
-  for (let i = 1; i < text.length - 1; i += 1) {
-    if (text[i] !== ' ') continue;
-    const longest = Math.max(i, text.length - i - 1);
-    const penalty = (longest > 42 ? 100 + longest : Math.abs(i - text.length / 2)) - (/[,;:—]/.test(text[i - 1]) ? 6 : 0);
-    if (penalty < cost) { cost = penalty; best = i; }
+const twoLines = (text) => layout(text)[0];
+const fits = (text) => layout(text)[0].split('\n').every((line) => line.length <= lineLimit);
+// Lines up the written caption words with the spoken words (they differ where a symbol or an address is read aloud).
+function wordTimes(written, spoken) {
+  const a = written.flatMap((word, w) => plain(word).map((text) => ({ text, w }))), b = spoken.flatMap(([text, start, end]) => plain(text).map((part) => ({ text: part, start, end })));
+  const n = a.length, m = b.length, table = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i -= 1) for (let j = m - 1; j >= 0; j -= 1) table[i][j] = a[i].text === b[j].text ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
+  const match = new Array(n).fill(-1);
+  for (let i = 0, j = 0; i < n && j < m;) { if (a[i].text === b[j].text) { match[i] = j; i += 1; j += 1; } else if (table[i + 1][j] >= table[i][j + 1]) i += 1; else j += 1; }
+  // Written words with no spoken twin share the spoken words that sit between their matched neighbours.
+  for (let i = 0; i < n; i += 1) {
+    if (match[i] >= 0) { a[i].start = b[match[i]].start; a[i].end = b[match[i]].end; continue; }
+    let to = i; while (to < n && match[to] < 0) to += 1;
+    const before = i ? match[i - 1] : -1, after = to < n ? match[to] : m, free = after - before - 1, run = to - i;
+    for (let k = 0; k < run; k += 1) {
+      if (free > 0) { const first = before + 1 + Math.floor(k * free / run), last = Math.max(first, before + Math.floor((k + 1) * free / run)); a[i + k].start = b[first].start; a[i + k].end = b[last].end; }
+      else { const at = after < m ? b[after].start : b[m - 1]?.end ?? 0; a[i + k].start = at; a[i + k].end = at; }
+    }
+    i = to - 1;
   }
-  return best < 0 ? text : text.slice(0, best) + '\n' + text.slice(best + 1);
+  const times = written.map(() => null);
+  for (const part of a) times[part.w] = times[part.w] ? [times[part.w][0], part.end] : [part.start, part.end];
+  return { times, matched: match.filter((j) => j >= 0).length, parts: n };
 }
-// Caption timing follows the voice: sentences start and end at the real pauses in the clip, and a long sentence is
-// divided in proportion to its letters, moved to a nearby pause when there is one.
-const limit = 78, cues = [];
-let estimated = 0;
-for (const beat of beats) {
-  const sentences = sentencesOf(beat.caption || beat.say);
-  const [from, to] = beat.speech, span = to - from;
-  const weights = sentences.map(letters), sum = weights.reduce((a, b) => a + b, 0);
-  // The pause after each sentence but the last: the one nearest to where the letters say it should be, favouring longer pauses.
-  const edges = [];
-  let anchor = from, guessed = false;
-  for (let i = 0; i < sentences.length - 1; i += 1) {
-    const expected = anchor + (to - anchor) * weights[i] / weights.slice(i).reduce((a, b) => a + b, 0);
-    const reach = Math.max(0.7, (to - anchor) * 0.25);
-    const pick = beat.quiet.pauses.map(([a, b]) => [beat.clip + a, beat.clip + b]).filter(([a, b]) => a > anchor + 0.25 && Math.abs((a + b) / 2 - expected) < reach)
-      .sort((x, y) => (Math.abs((x[0] + x[1]) / 2 - expected) - 1.5 * (x[1] - x[0])) - (Math.abs((y[0] + y[1]) / 2 - expected) - 1.5 * (y[1] - y[0])))[0];
-    if (!pick) guessed = true;
-    edges.push(pick || [expected, expected]);
-    anchor = edges.at(-1)[1];
-  }
-  if (guessed) estimated += 1;
-  const local = [];
-  sentences.forEach((sentence, i) => {
-    const start = i ? edges[i - 1][1] : from, end = i < edges.length ? edges[i][0] : to;
-    const pieces = [];
-    let rest = sentence, count = Math.ceil(sentence.length / limit);
-    while (count > 1) { const cut = breakAt(rest, rest.length / count); if (cut < 0) break; pieces.push(rest.slice(0, cut)); rest = rest.slice(cut + 1); count -= 1; }
-    pieces.push(rest);
-    const total = pieces.map(letters).reduce((a, b) => a + b, 0);
-    let at = start, used = 0;
-    pieces.forEach((piece, p) => {
-      used += letters(piece);
-      let stop = p === pieces.length - 1 ? end : start + (end - start) * used / total, next = stop;
-      if (p < pieces.length - 1) {
-        const near = beat.quiet.pauses.map(([a, b]) => [beat.clip + a, beat.clip + b]).filter(([a, b]) => Math.abs((a + b) / 2 - stop) < 0.6 && a > at + 0.8 && b < end - 0.8).sort((x, y) => Math.abs((x[0] + x[1]) / 2 - stop) - Math.abs((y[0] + y[1]) / 2 - stop))[0];
-        if (near) [stop, next] = near;
+// Divides one beat into captions: whole sentences where they fit, otherwise at commas and natural joins, never a
+// word or two alone, and never ending on a word that belongs with what follows ("the", "to", "your" …).
+function divide(words) {
+  const count = words.length, best = new Array(count + 1).fill(Infinity), back = new Array(count + 1).fill(-1);
+  best[0] = 0;
+  const sentenceStart = (i) => i === 0 || endsSentence(words[i - 1].text);
+  for (let j = 1; j <= count; j += 1) {
+    for (let i = j - 1; i >= 0 && j - i <= 26; i -= 1) {
+      if (best[i] === Infinity) continue;
+      const piece = words.slice(i, j), text = piece.map((word) => word.text).join(' ');
+      if (!fits(text)) { if (text.length > lineLimit * 2 + 1) break; continue; }
+      const seconds = piece.at(-1).end - piece[0].start;
+      if (seconds > 6.2) continue;
+      const whole = sentenceStart(i) && endsSentence(words[j - 1].text);
+      let cost = 10 + Math.abs(text.length - 50) / 25;
+      if (j < count && !endsSentence(words[j - 1].text)) {
+        cost += endsPhrase(words[j - 1].text) ? 4 : dangling.has(bare(words[j - 1].text)) ? 40 : joining.has(bare(words[j].text)) ? 9 : 16;
+        if (words[j].start - words[j - 1].end >= 0.12) cost -= 4;      // the voice really pauses here
       }
-      const last = local.at(-1);
-      if (last && pieces.length === 1 && last.whole && (last.text.length < 24 || piece.length < 24) && (last.text + ' ' + piece).length <= limit) { last.text += ' ' + piece; last.end = stop; }
-      else local.push({ start: at, end: stop, text: piece, whole: pieces.length === 1 });
-      at = next;
-    });
-  });
-  cues.push(...local);
+      for (let k = i; k < j - 1; k += 1) {
+        if (!endsSentence(words[k].text)) continue;                    // two sentences in one caption: only short whole ones
+        const first = words.slice(i, k + 1).map((word) => word.text).join(' ').length, second = text.length - first - 1;
+        cost += whole && Math.min(first, second) < 24 ? 2 : 60;
+      }
+      if (text.length < 16 || piece.length < 2) cost += whole ? 8 : 45; else if (text.length < 24 && !whole) cost += 12;
+      if (seconds < 1) cost += 15;
+      cost += layout(text)[1] * 6;                                      // an awkward line break: prefer two captions
+      if (best[i] + cost < best[j]) { best[j] = best[i] + cost; back[j] = i; }
+    }
+  }
+  if (best[count] === Infinity) throw new Error('A caption could not be divided: ' + words.map((word) => word.text).join(' ').slice(0, 80));
+  const pieces = [];
+  for (let j = count; j > 0; j = back[j]) pieces.unshift(words.slice(back[j], j));
+  return pieces;
 }
+const cues = [];
+let matched = 0, parts = 0;
+for (const [index, beat] of beats.entries()) {
+  const side = clips[index].words;
+  if (!side || !existsSync(side)) throw new Error('Word timings are missing for a narration clip. Run the build again with the current tts.py.');
+  const shift = beat.clip - beat.trim;                // from a moment in the clip file to the same moment in the video
+  const spoken = JSON.parse(await readFile(side, 'utf8')).map(([text, start, end]) => [text, start + shift, end + shift]);
+  const written = (beat.caption || beat.say).split(/\s+/).filter(Boolean);
+  const found = wordTimes(written, spoken);
+  matched += found.matched; parts += found.parts;
+  if (found.parts && found.matched / found.parts < 0.6) throw new Error('The caption does not follow the narration: ' + written.join(' ').slice(0, 80));
+  const words = [];
+  written.forEach((text, w) => {
+    const time = found.times[w];
+    if (time) words.push({ text, start: time[0], end: time[1] });
+    else if (words.length) words.at(-1).text += ' ' + text;            // a dash or a symbol stays with the word before it
+    else words.push({ text, start: spoken[0]?.[1] ?? beat.speech[0], end: spoken[0]?.[1] ?? beat.speech[0] });
+  });
+  for (const piece of divide(words)) cues.push({ beat: index, voice: [piece[0].start, piece.at(-1).end], text: piece.map((word) => word.text).join(' ') });
+}
+const captionLead = 0.02;                             // a caption appears this long before its first word, never earlier
+cues.forEach((cue) => { cue.start = Math.max(0, cue.voice[0] - captionLead); });
 cues.forEach((cue, i) => {
   const next = cues[i + 1];
-  cue.start = Math.max(0, cue.start - 0.08);        // a touch early reads better than a touch late
-  cue.end = Math.min(Math.max(cue.end + 0.25, cue.start + 1.2), next ? next.start - 0.12 : total, cue.start + 6.5);
-  cue.text = twoLines(cue.text);
+  cue.end = Math.min(Math.max(cue.voice[1] + 0.3, cue.start + 1.2), next ? next.start - 0.02 : total, cue.start + 6.5);
+  cue.lines = twoLines(cue.text);
 });
-const vtt = 'WEBVTT\n\n' + cues.map((cue, i) => `${i + 1}\n${stamp(cue.start)} --> ${stamp(cue.end)}\n${cue.text}\n`).join('\n');
+const vtt = 'WEBVTT\n\n' + cues.map((cue, i) => `${i + 1}\n${stamp(cue.start)} --> ${stamp(cue.end)}\n${cue.lines}\n`).join('\n');
 const captionsFile = join(output, stem + '-captions.vtt');
 await writeFile(captionsFile, vtt);
+await writeFile(join(work, 'caption-timing.json'), JSON.stringify(cues.map(({ start, end, voice, text, beat }) => ({ start: Number(start.toFixed(3)), end: Number(end.toFixed(3)), voiceStart: Number(voice[0].toFixed(3)), voiceEnd: Number(voice[1].toFixed(3)), beat, text })), null, 1));
 const chapters = data.chapters.map((chapter, c) => ({ title: chapter.title, start: Number(beats.find((beat) => beat.chapter === c).start.toFixed(2)) }));
 await writeFile(join(output, 'chapters.json'), JSON.stringify(chapters, null, 1));
+// The same chapters as a standard WebVTT chapters file, for a player's chapter list. Together they cover the whole video.
+const chaptersFile = join(output, stem + '-chapters.vtt');
+await writeFile(chaptersFile, 'WEBVTT\n\n' + chapters.map((chapter, c) => `${c + 1}\n${stamp(chapter.start)} --> ${stamp(chapters[c + 1]?.start ?? total)}\n${chapter.title.replace(/-->/g, '→').replace(/\s+/g, ' ')}\n`).join('\n'));
 const meta = join(work, 'chapters.ffmeta');
 await writeFile(meta, ';FFMETADATA1\ntitle=' + data.title.replace(/[=;#\\\n]/g, ' ') + '\n' + chapters.map((chapter, c) => `[CHAPTER]\nTIMEBASE=1/1000\nSTART=${Math.round(chapter.start * 1000)}\nEND=${Math.round((chapters[c + 1]?.start ?? total) * 1000)}\ntitle=${chapter.title.replace(/[=;#\\\n]/g, ' ')}\n`).join(''));
-log(`captions: ${cues.length} cues (${beats.length - estimated} of ${beats.length} beats timed from the pauses in the voice); chapters: ${chapters.length}`);
+log(`captions: ${cues.length} cues, every one timed from the spoken words (${matched} of ${parts} words matched exactly); chapters: ${chapters.length}`);
+
+if (captionsOnly) { log('captions only → ' + output); process.exit(0); }
 
 // 4. Frames and video --------------------------------------------------------------------------------------------------
 const outputs = {};
@@ -217,7 +266,7 @@ const manifest = {
   title: data.title, built: new Date().toISOString(), voice, speed, model: 'hexgrad/Kokoro-82M', modelRevision: revision, seconds: Number(total.toFixed(2)), beats: beats.length, cues: cues.length, chapters,
   scenes: await entry(scenesPath),
   sources: await Promise.all((data.sources || []).map((file) => entry(resolve(dirname(scenesPath), file)))),
-  outputs: await Promise.all([...Object.values(outputs).flatMap((item) => [item.file, item.poster]).filter((file) => existsSync(file)), captionsFile, join(output, 'chapters.json')].map(entry)),
+  outputs: await Promise.all([...Object.values(outputs).flatMap((item) => [item.file, item.poster]).filter((file) => existsSync(file)), captionsFile, chaptersFile, join(output, 'chapters.json')].map(entry)),
   videos: Object.fromEntries(Object.entries(outputs).map(([format, item]) => [format, { name: item.file.split('/').pop(), width: item.width, height: item.height, seconds: item.seconds }])),
 };
 await writeFile(join(output, 'manifest.json'), JSON.stringify(manifest, null, 1));

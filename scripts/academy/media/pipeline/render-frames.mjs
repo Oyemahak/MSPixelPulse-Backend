@@ -37,6 +37,8 @@ export async function renderFrames(config, scenesPath, output, format, { stillsO
   const data = JSON.parse(await readFile(scenesPath, 'utf8'));
   const template = createHash('sha256');
   for (const name of ['scene.html', 'scene.css', 'scene.js', 'art.css', 'art.js']) template.update(await readFile(join(here, name)));
+  // Extra sets of drawings (art-<name>.js / art-<name>.css, loaded by scene.html) count towards the frame cache as well.
+  for (const name of (await readdir(here)).filter((file) => /^art-[\w-]+\.(css|js)$/.test(file)).sort()) template.update(await readFile(join(here, name)));
   const stamp = template.digest('hex').slice(0, 12);
   const folder = join(output, 'frames-' + format);
   await mkdir(folder, { recursive: true });
@@ -45,7 +47,7 @@ export async function renderFrames(config, scenesPath, output, format, { stillsO
   const beats = [];
   try {
     for (let index = 0; index < count; index += 1) {
-      const key = createHash('sha256').update(stamp + format + (shows[index - 1] || '') + shows[index] + (data.theme || config.theme)).digest('hex').slice(0, 16);
+      const key = createHash('sha256').update(stamp + format + (shows[index - 1] || '') + shows[index] + (data.theme || config.theme) + (data.safeBottom || '')).digest('hex').slice(0, 16);
       const name = (suffix) => join(folder, `b${String(index).padStart(3, '0')}-${key}-${suffix}.jpg`);
       const files = [...Array(stillsOnly ? 0 : transitionFrames).keys()].map((frame) => name('t' + String(frame + 1).padStart(2, '0'))).concat(name('still'));
       const cached = files.every((file) => existsSync(file));

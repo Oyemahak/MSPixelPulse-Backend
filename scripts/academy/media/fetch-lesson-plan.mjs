@@ -28,7 +28,9 @@ const narrationFile = join(folder, 'narration.json');
 if (!existsSync(narrationFile)) {
   await writeFile(narrationFile, JSON.stringify({
     opening: ['Welcome back!', 'Let’s take a calm look at what we learned together.'],
-    closing: ['Wonderful! You have revised the whole lesson.', 'When you are ready, try the short quiz.'],
+    closing: ['Well done. You have revised the whole lesson.', 'When you are ready, try the short quiz.'],
+    // Keeps the bottom of every frame free of anything to read: phone captions and the player's controls sit there.
+    safeBottom: 0.16,
   }, null, 1));
 }
 const preview = plan.materials.find((file) => file.mimeType === 'application/pdf' && /-slides\.pdf$/i.test(file.name));

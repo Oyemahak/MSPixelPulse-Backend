@@ -172,6 +172,22 @@ Limits:
 - The stopping point of the video and the preferred way of learning are kept in the browser on each device, not in the account. The slide position is still kept in the account.
 - The preferred-way answer is stored as a fixed sentence in the existing feedback note.
 - Videos are built on the tutor's computer. The hosted Studio cannot run Kokoro, so there is no "Generate video" button in the product; Studio prepares the narration and the local command builds the video.
-- Chapters are embedded in the MP4 and listed in `chapters.json`; the lesson page does not show a chapter list.
+- Chapters are embedded in the MP4 and listed in `chapters.json`; the lesson page does not show a chapter list. (Changed in the next release: the player now has a chapter list.)
 - The narration was checked by automatic speech recognition, not by ear, before the owner's review.
+
+## Video player and Day 2 preparation — 12 December 2026
+
+Built (no database migration):
+- The lesson page always uses the wide 16:9 video on computers, tablets held sideways and phones held sideways, at the full width of the lesson column; the tall video only on a narrow screen held upright. The choice follows the screen as it changes, and turning a phone switches files at the same moment, keeping play state, speed and captions. Before, the shape was chosen once when the page opened, and the player's width was tied to the window height (in a 1440×780 window it was 790 px wide inside a 1095 px column).
+- Player controls on the picture: play/pause, position with chapter marks and loaded range, sound with volume, time, chapter list, captions, three speeds and full screen. They fade while the video plays and return on mouse movement, a tap or the keyboard (Space or K, arrows, Home, M, C, F). Every control is at least 44 px and named for screen readers.
+- Captions are drawn by the player in their own strip under the picture, in the page and in full screen, so they never cover the video. Large warm-white text, at most two lines, sized with the player. In an iPhone's own full-screen player the browser's captions are used; videos keep the bottom 16% of the picture free of anything to read for that reason.
+- `-chapters.vtt` is a new lesson-video file kind; students may preview it like captions.
+- The stopping point on a device belongs to one version of the video; a replaced video starts from the beginning.
+- A one-time, closable suggestion under the player of an upright phone: "Want a bigger view? Turn your phone sideways."
+- Slide decks: a picture slide can be marked `drawn: true` so a teaching drawing is captioned "Illustration", not "Real screenshot from a Mac".
+- Local video tools: caption timing from Kokoro's own word timings, stricter caption checks, an opt-in bottom safe area with a check, richer scene options in `plan-from-deck.mjs`, and more drawings.
+
+Limits:
+- Captions cannot be moved inside an iPhone's own full-screen player; the videos keep that area clear instead.
+- Orientation lock on entering full screen is used only where the browser supports it.
 
