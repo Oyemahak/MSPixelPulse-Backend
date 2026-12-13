@@ -1,6 +1,7 @@
 // src/features/admin/controllers/admin.controller.js
 
 import { invalidateAuthUser } from '../../../middleware/auth.js';
+import { stripUserSecrets } from '../../../lib/userSecrets.js';
 import User from '../../../models/User.js';
 import Project from '../../../models/Project.js';
 import Lead, { LEAD_STATUSES } from '../../../models/Lead.js';
@@ -88,8 +89,7 @@ function safeAdminUser(user) {
           ...user,
         };
 
-  delete value.password;
-  delete value.passwordHash;
+  stripUserSecrets(value);
 
   const primary =
     isPrimarySuperAdminEmail(

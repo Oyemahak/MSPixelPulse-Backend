@@ -4,6 +4,7 @@ import {
   boolEnv,
   isProduction,
 } from '../../../config/env.js';
+import { safeUserRecord } from '../../../lib/userSecrets.js';
 
 import {
   cleanPublicUrl,
@@ -205,7 +206,10 @@ export async function register(
   return res
     .status(201)
     .json({
-      user,
+      user:
+        safeUserRecord(
+          user,
+        ),
     });
 }
 
