@@ -106,7 +106,7 @@ function cleanList(
   return [];
 }
 
-function cleanProfilePatch(
+export function cleanProfilePatch(
   body = {},
 ) {
   const patch = {};
@@ -172,6 +172,16 @@ function cleanProfilePatch(
       ) {
         patch[key] =
           body[key];
+
+        /*
+         * Records that the user chose this theme themselves.
+         * The schema default ('dark') is not a choice, so the
+         * frontend applies an account theme only when this
+         * timestamp exists. Clients cannot set it directly.
+         */
+        patch.themePreferenceSetAt =
+          new Date()
+            .toISOString();
       }
 
       continue;

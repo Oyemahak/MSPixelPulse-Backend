@@ -265,6 +265,16 @@ const UserSchema =
       },
 
       /*
+       * When the user last chose themePreference through their
+       * own profile update (PATCH /api/users/me). Null means the
+       * value above is only the default, not a choice.
+       */
+      themePreferenceSetAt: {
+        type: Date,
+        default: null,
+      },
+
+      /*
        * Durable portal presence.
        *
        * Production runs on Vercel, so online state must not
