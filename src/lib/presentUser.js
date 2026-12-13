@@ -1,15 +1,13 @@
 import { signedURL } from './storage.js';
 import { presentPresence } from './presence.js';
+import { safeUserRecord } from './userSecrets.js';
 
 export async function presentUser(user) {
   if (!user) return null;
 
+  // Never return passwordHash or other secrets (shared deny list).
   const value =
-    typeof user.toObject === 'function'
-      ? user.toObject()
-      : { ...user };
-
-  delete value.password;
+    safeUserRecord(user);
 
   value.presence =
     presentPresence(value);
