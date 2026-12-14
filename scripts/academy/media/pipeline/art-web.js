@@ -115,7 +115,7 @@
         <div class="rows"><p><span>Price</span>$35 each month</p><p><span>Calls and messages</span>Unlimited in Canada</p><p><span>Internet data</span>10 GB each month</p><p><span>Contract</span>No contract. Cancel any time.</p><p><span>Activation fee</span>$20, one time</p></div></div>
       <div class="b-page p4"><header><i style="background:#2B8C8C">R</i><b>Riverside Library</b></header><em>Help</em><h1>Help with your library account</h1>
         <h2>Borrowing</h2><p>You can borrow up to ten books at one time. Most books are due back after three weeks.</p>
-        <h2>Renewing a book</h2><p>Open My account, choose Loans, and select <span class="btn">Renew</span> beside the book.</p>
+        <h2>Renewing a book</h2><p>Open My account, choose Loans, and select <span class="btn" data-spot="renew">Renew</span> beside the book.</p>
         <h2 class="mark">Changing your email reminders</h2><p>Open My account, choose Settings, then Notifications. Turn email reminders on or off, and select Save.</p>
         <h2>Changing your PIN</h2><p>Open My account, choose Settings, then Security.</p></div>
       <div class="b-panel" style="left:${panel.x}px;width:${panel.w}px"><h5>${sym(lib, 'sparkles')}Gemini <span>✕</span></h5>
@@ -130,7 +130,7 @@
       ask: [1340, 12, 244, 52, 'Ask Gemini'], panel: [px, 148, panel.w, 852, ''], box: [px + 20, 906, panel.w - 40, 74, 'Type your question here'], add: [px + 28, 914, 58, 58, 'Add tabs'],
       chip: [px + 20, 848, 330, 48, 'This page is shared'], question: [px + 60, 220, panel.w - 80, 150, ''], answer: [px + 20, 380, panel.w - 40, 440, ''], talk: [px + 14, 212, panel.w - 28, 620, ''],
       addtabs: [px + 20, 590, panel.w - 40, 250, 'Add tabs'], shared: [px + 20, 620, panel.w - 40, 220, 'Shared tabs'], remove: [px + panel.w - 84, 686, 56, 120, 'Remove'],
-      tabs: [470, 12, 600, 56, 'Shared tabs glow'], page: [0, 148, px, 852, ''], copy: [px + 40, 770, 120, 50, 'Copy'], renew: [612, 548, 120, 48, 'This button'],
+      tabs: [470, 12, 600, 56, 'Shared tabs'], page: [0, 148, px, 852, ''], copy: [px + 40, 770, 120, 50, 'Copy'], renew: [612, 548, 120, 48, 'This button'],
     };
     return { html, width: W, height: H, spots };
   }
