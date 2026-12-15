@@ -1,27 +1,55 @@
 import { brandedEmail } from "./mailer.js";
+import {
+  PREFERRED_CONTACT_LABELS,
+  attributionObject,
+  campaignSummary,
+  isUnverifiedPhone,
+  preferredContactOf,
+} from "../features/leads/contactFields.js";
 
 const siteUrl = String(process.env.PUBLIC_SITE_URL || "https://mspixelpulse.com").replace(/\/+$/, "");
 
+function contactPreference(lead) {
+  return PREFERRED_CONTACT_LABELS[preferredContactOf(lead)] || "Email";
+}
+
 export function contactNotificationEmail(lead) {
+  const name = lead.name || "";
+  const who = lead.businessName || name || lead.email || lead.phone || "New contact";
+  const campaign = campaignSummary(lead.attribution);
+  const gclid = attributionObject(lead.attribution).gclid;
   return {
-    subject: `[MSP:LEAD] ${lead.inquiryType || "Website inquiry"} - ${lead.businessName || lead.name}`,
+    subject: `[MSP:LEAD] ${lead.inquiryType || "Website inquiry"} - ${who}`,
     headers: { 'X-MSPixelPulse-Category': 'leads' },
-    replyTo: `${lead.name} <${lead.email}>`,
+    // Reply-To only when the visitor gave an email address.
+    ...(lead.email ? { replyTo: name ? `${name} <${lead.email}>` : lead.email } : {}),
     ...brandedEmail({
       eyebrow: "New website inquiry",
       heading: lead.inquiryType || "Website inquiry",
       intro: "A new lead was saved in the MSPixelPulse admin workspace.",
       rows: [
         { label: "Lead ID", value: lead._id },
-        { label: "Name", value: lead.name },
-        { label: "Email", value: lead.email },
-        { label: "Phone", value: lead.phone || "Not provided" },
+        { label: "Preferred contact", value: contactPreference(lead) },
+        { label: "Name", value: name || "Not provided" },
+        { label: "Email", value: lead.email || "Not provided" },
+        {
+          label: "Phone",
+          value: !lead.phone
+            ? "Not provided"
+            : `${lead.phone}${isUnverifiedPhone(lead.phone) ? " (phone as entered, unverified)" : ""}`,
+        },
         { label: "Business", value: lead.businessName || "Not provided" },
+        { label: "Interested in", value: lead.interestLabel || "" },
+        { label: "Package", value: lead.package || "" },
         { label: "Service", value: lead.service || "Not specified" },
         { label: "Source", value: lead.source || "Not specified" },
         { label: "Page", value: lead.sourceTitle || "Not specified" },
         { label: "Page URL", value: lead.sourceUrl || "Not specified" },
-        { label: "Message", value: lead.message },
+        { label: "Landing page", value: lead.landingPage || "" },
+        { label: "Referrer", value: lead.referrer || "" },
+        { label: "Campaign (UTM)", value: campaign || "" },
+        { label: "Google Ads click ID", value: gclid || "" },
+        { label: "Message", value: lead.message || "No message (contact details only)" },
         { label: "Submitted", value: lead.createdAt?.toISOString?.() || new Date().toISOString() },
       ],
       button: { label: "Review contact inquiry", url: `${siteUrl}/admin/leads?lead=${encodeURIComponent(String(lead._id))}` },
@@ -31,15 +59,15 @@ export function contactNotificationEmail(lead) {
 
 export function contactConfirmationEmail(lead) {
   return {
-    subject: "We received your message — MSPixelPulse",
+    subject: "Thanks for reaching out!",
     ...brandedEmail({
       eyebrow: "MSPixelPulse",
       // The confirmation goes to whatever address was typed into a public form,
       // so it must not echo visitor-supplied text (name or message): otherwise
       // the form can be used to relay spam from the MSPixelPulse domain. The
-      // team notification keeps the full details.
-      heading: "Thanks for reaching out",
-      intro: "Your message has been received. We will review the details and follow up using the contact information you provided.",
+      // team notification keeps the full details. No response-time promise.
+      heading: "Thanks for reaching out!",
+      intro: "We've received your contact details and look forward to learning about your business.",
       rows: [
         { label: "Request", value: lead.inquiryType || "Website inquiry" },
         { label: "Reference", value: String(lead._id || "").slice(0, 8) || "—" },

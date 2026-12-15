@@ -153,7 +153,7 @@ Demo-safe accounts should be created with environment-provided passwords only. D
 - `POST /api/files/upload`
 - `PUT /api/projects/:projectId/requirements`
 - `POST /api/users/me/avatar`
-- `POST /api/contact`
+- `POST /api/contact` (public lead form; see "Public contact contract" below)
 - `GET /api/blog-engagement/:slug`
 - `PUT|DELETE /api/blog-engagement/:slug/reaction`
 - `POST /api/blog-engagement/:slug/comments`
@@ -162,6 +162,17 @@ Demo-safe accounts should be created with environment-provided passwords only. D
 - `GET /api/blog-engagement/subscriptions/confirm`
 - `GET /api/blog-engagement/subscriptions/unsubscribe`
 - `GET /api/admin/blog-engagement/*` (admin only)
+
+## Public contact contract
+
+`POST /api/contact` accepts JSON or URL-encoded bodies (`meta.<field>` / `attribution.<field>` keys and nested `meta` / `attribution` objects are read too). Parsing lives in `src/features/leads/contactFields.js`.
+
+- At least one of `email` or `phone` is required. An email that is present must be valid. Phone: digits, spaces and `+ ( ) - .`, 7 to 15 digits, stored as digit groups joined by spaces with a leading `+` kept. An invalid phone is rejected only when it is the sole contact method or `preferredContact` is `phone`/`text`; next to a valid email it is kept as entered (only digits, spaces, `+ ( ) - . # x` and `ext`, max 40 characters) and the owner email marks it "(phone as entered, unverified)".
+- `preferredContact`: `email`, `phone` or `text`. Default: `email` when an email is given, otherwise `phone`. Choosing a method whose value is missing returns 400; an unknown value falls back to the default.
+- `name` and `message` are optional. Optional interest and attribution text: `inquiryType`, `service`, `package`, `interestLabel`, `source` (default `public-contact`), `sourceTitle`, `sourceSlug`, `sourceUrl`, `landingPage` (path only), `referrer` (origin + path), `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `gclid`.
+- Responses: `201 {ok, leadId, emailDeliveryStatus, confirmationEmailStatus}`; a repeat of the same submission within 5 minutes (same email or phone digits, source, package and message) returns `200 {ok, leadId, duplicate: true, confirmationEmailStatus}` without a new record or email; validation errors return `400 {error, field}` where `field` is `email`, `phone` or `contact`; the honeypot `_hp` returns `201 {ok: true}`.
+- The visitor confirmation is sent only when an email was given (at most one per address per hour). Leads without a name, email and message are not forwarded to the console intake.
+- New lead keys `preferredContact`, `package`, `interestLabel`, `landingPage`, `referrer`, `attribution` (JSON of the UTM keys and `gclid`) are appended once, in that order, at the end of the Google `Leads` tab by the first new lead. Admin lead responses always include them, with defaults for older leads.
 
 ## Health Endpoints
 

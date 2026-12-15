@@ -1,23 +1,40 @@
 import Lead from "../../../models/Lead.js";
-import { cleanPublicUrl, cleanText, isValidEmail, normalizeEmail } from "../../../lib/validation.js";
+import { cleanText } from "../../../lib/validation.js";
 import { deliverNotification } from "../../../lib/notificationService.js";
 import { contactConfirmationEmail, contactNotificationEmail } from "../../../lib/emailTemplates.js";
 import { emitPortalEvent, portalEventInternals } from "../../../lib/portalEvents.js";
 import { startConsoleIntake } from "../../../lib/consoleIntake.js";
 import { createRecipientThrottle, ONE_HOUR_MS } from "../../../lib/recipientThrottle.js";
+import { parseContactSubmission, phoneDigits, phoneMatchPattern } from "../contactFields.js";
 
-const maxLengths = {
-  inquiryType: 80,
-  name: 120,
-  email: 254,
-  message: 12000,
-  phone: 80,
-  businessName: 180,
-  service: 180,
-  source: 120,
-  sourceTitle: 200,
-  sourceSlug: 200,
-};
+export const DUPLICATE_WINDOW_MS = 5 * 60 * 1000;
+
+/**
+ * The filter for "the same submission was already saved a moment ago": same
+ * source, package and message, and the same email OR the same phone digits,
+ * within the last five minutes. A different message from the same person is a
+ * new lead, so nothing a visitor typed is ever dropped.
+ */
+export function recentDuplicateFilter(payload, now = Date.now()) {
+  const contactMatches = [];
+  if (payload.email) contactMatches.push({ email: payload.email });
+  const pattern = phoneMatchPattern(phoneDigits(payload.phone));
+  if (payload.phone && pattern) contactMatches.push({ phone: { $regex: pattern } });
+  return {
+    $or: contactMatches,
+    message: payload.message || { $in: ["", null] },
+    source: payload.source,
+    package: payload.package || { $in: ["", null] },
+    createdAt: { $gte: new Date(now - DUPLICATE_WINDOW_MS) },
+  };
+}
+
+// The Aurelion console intake contract requires a name, an email and a message.
+// Leads without all three (for example phone-only) are saved and notified as
+// usual but are not forwarded; email leads are forwarded exactly as before.
+export function canForwardToConsole(lead) {
+  return Boolean(lead?.name && lead?.email && lead?.message);
+}
 
 // The same address gets at most one confirmation email per hour, so the form
 // cannot be used to mail a third party repeatedly. The lead and the team
@@ -25,12 +42,7 @@ const maxLengths = {
 const confirmationThrottle = createRecipientThrottle({ windowMs: ONE_HOUR_MS });
 
 export const leadControllerInternals = {
-  findRecentDuplicate: (payload) => Lead.findOne({
-    email: payload.email,
-    message: payload.message,
-    source: payload.source,
-    createdAt: { $gte: new Date(Date.now() - 5 * 60 * 1000) },
-  }),
+  findRecentDuplicate: (payload) => Lead.findOne(recentDuplicateFilter(payload)),
   // Durable part of the confirmation throttle: an earlier lead from this address
   // in the last hour whose confirmation was sent or is being sent.
   findRecentConfirmation: (email) => Lead.findOne({
@@ -50,22 +62,9 @@ export async function createLead(req, res) {
   let consoleIntake = null;
   try {
     if (cleanText(req.body?._hp, 200)) return res.status(201).json({ ok: true });
-    const payload = {
-      inquiryType: cleanText(req.body?.inquiryType, maxLengths.inquiryType) || "Website Inquiry",
-      name: cleanText(req.body?.name, maxLengths.name),
-      email: normalizeEmail(req.body?.email),
-      message: cleanText(req.body?.message, maxLengths.message),
-      phone: cleanText(req.body?.phone, maxLengths.phone),
-      businessName: cleanText(req.body?.businessName, maxLengths.businessName),
-      service: cleanText(req.body?.service, maxLengths.service),
-      source: cleanText(req.body?.source, maxLengths.source) || "public-contact",
-      sourceTitle: cleanText(req.body?.sourceTitle, maxLengths.sourceTitle),
-      sourceSlug: cleanText(req.body?.sourceSlug, maxLengths.sourceSlug),
-      sourceUrl: cleanPublicUrl(req.body?.sourceUrl),
-    };
-    if (!payload.name || !isValidEmail(payload.email) || !payload.message) {
-      return res.status(400).json({ error: "Name, a valid email, and a message are required." });
-    }
+    const parsed = parseContactSubmission(req.body);
+    if (parsed.error) return res.status(400).json({ error: parsed.error, field: parsed.field });
+    const { payload } = parsed;
 
     const duplicate = await leadControllerInternals.findRecentDuplicate(payload);
     if (duplicate) {
@@ -78,7 +77,8 @@ export async function createLead(req, res) {
     }
 
     // Read before saving: the new lead itself would otherwise match.
-    const recentConfirmation = await Promise.resolve()
+    // Phone-only leads get no confirmation, so there is nothing to look up.
+    const recentConfirmation = !payload.email ? null : await Promise.resolve()
       .then(() => leadControllerInternals.findRecentConfirmation(payload.email))
       .catch(() => null);
 
@@ -88,7 +88,11 @@ export async function createLead(req, res) {
       ua: cleanText(req.get("user-agent"), 500),
     });
     // Only a genuine new lead reaches this point. The copy is bounded, never throws and never changes the response.
-    consoleIntake = leadControllerInternals.startConsoleIntake(lead);
+    if (canForwardToConsole(lead)) {
+      consoleIntake = leadControllerInternals.startConsoleIntake(lead);
+    } else {
+      console.info("[lead] console intake:", "CONSOLE_INTAKE_SKIPPED_PARTIAL_LEAD");
+    }
     const internalRecipients = [leadControllerInternals.operationalRecipient()];
     const notificationPromise = leadControllerInternals.deliverNotification({
       type: "contact_notification",
@@ -99,8 +103,10 @@ export async function createLead(req, res) {
       dedupeKey: `contact:${lead._id}`,
       metadata: { source: lead.source, sourceTitle: lead.sourceTitle, sourceUrl: lead.sourceUrl },
     });
+    // The visitor confirmation needs an email address; phone-only leads skip it.
     const isInternalAddress = internalRecipients.includes(lead.email);
-    const sendConfirmation = !isInternalAddress
+    const sendConfirmation = Boolean(lead.email)
+      && !isInternalAddress
       && !recentConfirmation
       && leadControllerInternals.confirmationThrottle.take(lead.email);
     const confirmationPromise = !sendConfirmation
@@ -121,7 +127,7 @@ export async function createLead(req, res) {
     await lead.save();
 
     await leadControllerInternals.emitPortalEvent({
-      type: 'lead_created', category: 'leads', title: `New website lead - ${lead.businessName || lead.name}`,
+      type: 'lead_created', category: 'leads', title: `New website lead - ${lead.businessName || lead.name || lead.interestLabel || 'contact details only'}`,
       message: `${lead.inquiryType || 'Website inquiry'} was saved for Administrator review.`,
       relatedEntityType: 'Lead', relatedEntityId: String(lead._id), actionUrl: '/admin/leads',
       targets: { admins: true }, dedupeKey: `lead-in-app:${String(lead._id)}`,
@@ -144,6 +150,7 @@ export async function createLead(req, res) {
 
 export async function retryLeadNotification(lead, existingLog) {
   const isConfirmation = existingLog.notificationType === "contact_confirmation";
+  if (isConfirmation && !lead.email) return { status: "skipped" };
   return deliverNotification({
     type: existingLog.notificationType,
     relatedEntityType: "Lead",
