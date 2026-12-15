@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import app from '../../app.js';
-import { feedbackHandler, FEEDBACK_LIMITS } from './feedback.js';
+import { feedbackHandler, feedbackReplyTo, FEEDBACK_LIMITS } from './feedback.js';
 
 function fakeResponse() {
   return {
@@ -40,6 +40,16 @@ test('feedback notifies the owner only, with the visitor as reply-to', async () 
   assert.match(calls[0].message.text, /Lovely site\./);
   assert.match(calls[0].dedupeKey, /^feedback:[a-f0-9]{32}$/);
   assert.deepEqual(calls[0].metadata, { source: 'home-feedback' }, 'no submitted text in the log row');
+});
+
+test('reply-to is always a single recipient', () => {
+  assert.equal(feedbackReplyTo('Example Visitor', 'visitor@example.com'), '"Example Visitor" <visitor@example.com>');
+  assert.equal(feedbackReplyTo('', 'visitor@example.com'), 'visitor@example.com');
+  assert.equal(
+    feedbackReplyTo('Evil <attacker@example.net>, Bob', 'visitor@example.com'),
+    '"Evil attacker@example.net Bob" <visitor@example.com>',
+  );
+  assert.equal(feedbackReplyTo('Bob', 'a>,b@example.com'), undefined);
 });
 
 test('the same feedback twice uses the same dedupe key; different text does not', async () => {

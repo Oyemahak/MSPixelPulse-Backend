@@ -40,11 +40,23 @@ function oneLine(value) {
   return String(value || '').replace(/[\r\n]+/g, ' ').trim();
 }
 
+// Address-list syntax characters. A display name or address containing them
+// could add extra Reply-To recipients to the owner's reply.
+const ADDRESS_SYNTAX = /["<>,;:\\()[\]]/;
+
+/** A single-recipient Reply-To value, or undefined when the address is unsafe. */
+export function feedbackReplyTo(name, email) {
+  const address = oneLine(email);
+  if (!address || ADDRESS_SYNTAX.test(address) || /\s/.test(address)) return undefined;
+  const displayName = oneLine(name).replace(new RegExp(ADDRESS_SYNTAX.source, 'g'), '').replace(/\s+/g, ' ').trim();
+  return displayName ? `"${displayName}" <${address}>` : address;
+}
+
 export function feedbackNotificationEmail(feedback) {
   return {
     subject: `[MSP:FEEDBACK] Website feedback - ${oneLine(feedback.business || feedback.name).slice(0, 80)}`,
     headers: { 'X-MSPixelPulse-Category': 'feedback' },
-    replyTo: `${oneLine(feedback.name)} <${feedback.email}>`,
+    replyTo: feedbackReplyTo(feedback.name, feedback.email),
     ...brandedEmail({
       eyebrow: 'Website feedback',
       heading: feedback.subject || 'Home page feedback form',
