@@ -25,9 +25,11 @@ export const LEAD_STATUSES = Object.freeze([
 const LeadSchema = new mongoose.Schema(
   {
     inquiryType: { type: String, trim: true, default: "Website Inquiry" },
-    name: { type: String, trim: true, required: true },
-    email: { type: String, trim: true, lowercase: true, required: true },
-    message: { type: String, trim: true, required: true },
+    // Since the email-or-phone contact form, a lead needs an email OR a phone
+    // (validated in features/leads/contactFields.js); name and message are optional.
+    name: { type: String, trim: true, default: "" },
+    email: { type: String, trim: true, lowercase: true, default: "" },
+    message: { type: String, trim: true, default: "" },
     phone: { type: String, trim: true, default: "" },
     businessName: { type: String, trim: true, default: "" },
     service: { type: String, trim: true, default: "" },
@@ -35,6 +37,15 @@ const LeadSchema = new mongoose.Schema(
     sourceTitle: { type: String, trim: true, default: "" },
     sourceSlug: { type: String, trim: true, default: "" },
     sourceUrl: { type: String, trim: true, default: "" },
+    // Added with the email-or-phone contact form. In the Google "Leads" tab these
+    // are appended once, at the end, in this order, by the first new lead; older
+    // rows simply have them empty. Admin responses fill defaults for older leads.
+    preferredContact: { type: String, trim: true, default: "" },
+    package: { type: String, trim: true, default: "" },
+    interestLabel: { type: String, trim: true, default: "" },
+    landingPage: { type: String, trim: true, default: "" },
+    referrer: { type: String, trim: true, default: "" },
+    attribution: { type: mongoose.Schema.Types.Mixed, default: "" },
     status: {
       type: String,
       enum: [...LEAD_STATUSES],

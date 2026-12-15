@@ -5,6 +5,7 @@ import { stripUserSecrets } from '../../../lib/userSecrets.js';
 import User from '../../../models/User.js';
 import Project from '../../../models/Project.js';
 import Lead, { LEAD_STATUSES } from '../../../models/Lead.js';
+import { attributionObject, preferredContactOf } from '../../leads/contactFields.js';
 
 import {
   cleanText,
@@ -133,6 +134,32 @@ function safeAdminUser(user) {
    Leads
    --------------------------------------------------------- */
 
+/**
+ * A lead as the Admin portal reads it. Leads saved before the email-or-phone
+ * contact form have no preferredContact, package, interestLabel, landingPage,
+ * referrer or attribution; they get stable defaults here, the stored row is
+ * never rewritten. `attribution` is always an object of the UTM keys and gclid
+ * that were captured.
+ */
+export function adminLeadView(lead) {
+  if (!lead) return lead;
+  const source = typeof lead.toObject === 'function' ? lead.toObject() : { ...lead };
+  const text = (value) => (value === undefined || value === null ? '' : String(value));
+  return {
+    ...source,
+    name: text(source.name),
+    email: text(source.email),
+    phone: text(source.phone),
+    message: text(source.message),
+    preferredContact: preferredContactOf(source),
+    package: text(source.package),
+    interestLabel: text(source.interestLabel),
+    landingPage: text(source.landingPage),
+    referrer: text(source.referrer),
+    attribution: attributionObject(source.attribution),
+  };
+}
+
 export async function listLeads(req, res, next) {
   const cond = {};
 
@@ -186,6 +213,15 @@ export async function listLeads(req, res, next) {
       {
         message: rx,
       },
+      {
+        phone: rx,
+      },
+      {
+        interestLabel: rx,
+      },
+      {
+        package: rx,
+      },
     ];
   }
 
@@ -198,7 +234,7 @@ export async function listLeads(req, res, next) {
 
   try {
     const matching = await adminControllerInternals.findLeads(cond);
-    const leads = matching.slice(0, limit);
+    const leads = matching.slice(0, limit).map(adminLeadView);
 
     return res.json({
       leads,
@@ -287,7 +323,7 @@ export async function updateLead(req, res, next) {
       return res.status(404).json({ message: 'Lead not found' });
     }
 
-    return res.json({ lead });
+    return res.json({ lead: adminLeadView(lead) });
   } catch (error) {
     // A storage failure must reach the error handler as a clean 5xx response
     // instead of an unhandled rejection. Nothing is partially applied: the
@@ -326,7 +362,7 @@ export async function archiveLead(
   return res.json({
     ok: true,
     archived: true,
-    lead,
+    lead: adminLeadView(lead),
   });
 }
 
