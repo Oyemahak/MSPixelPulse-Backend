@@ -1,6 +1,7 @@
 import { publicOnboardingRouter } from '../features/academy/onboarding.js';
 // backend/src/routes/index.js
 import { Router } from "express";
+import rateLimit from "express-rate-limit";
 
 // Existing feature mounts
 import authFeatureRoutes from "../features/auth/routes/index.js";
@@ -40,7 +41,17 @@ import { aurelContactHandler } from "../lib/aurelContact.js";
 import { cachePublicRead } from "../lib/publicCache.js";
 
 const router = Router();
-router.post("/aurel-contact", aurelContactHandler());
+
+// Each accepted request makes an upstream intake call and emails the owner, so
+// it is limited per IP like the other public forms (in-memory, per instance).
+export const aurelContactLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many requests. Please try again later or email admin@mspixelpulse.com." },
+});
+router.post("/aurel-contact", aurelContactLimiter, aurelContactHandler());
 
 // Auth
 router.use("/auth", authFeatureRoutes);

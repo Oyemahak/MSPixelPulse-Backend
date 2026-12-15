@@ -4,6 +4,7 @@ import { deliverNotification } from "../../../lib/notificationService.js";
 import { contactConfirmationEmail, contactNotificationEmail } from "../../../lib/emailTemplates.js";
 import { emitPortalEvent, portalEventInternals } from "../../../lib/portalEvents.js";
 import { startConsoleIntake } from "../../../lib/consoleIntake.js";
+import { createRecipientThrottle, ONE_HOUR_MS } from "../../../lib/recipientThrottle.js";
 
 const maxLengths = {
   inquiryType: 80,
@@ -18,6 +19,11 @@ const maxLengths = {
   sourceSlug: 200,
 };
 
+// The same address gets at most one confirmation email per hour, so the form
+// cannot be used to mail a third party repeatedly. The lead and the team
+// notification are always kept. See lib/recipientThrottle.js for limitations.
+const confirmationThrottle = createRecipientThrottle({ windowMs: ONE_HOUR_MS });
+
 export const leadControllerInternals = {
   findRecentDuplicate: (payload) => Lead.findOne({
     email: payload.email,
@@ -25,8 +31,19 @@ export const leadControllerInternals = {
     source: payload.source,
     createdAt: { $gte: new Date(Date.now() - 5 * 60 * 1000) },
   }),
+  // Durable part of the confirmation throttle: an earlier lead from this address
+  // in the last hour whose confirmation was sent or is being sent.
+  findRecentConfirmation: (email) => Lead.findOne({
+    email,
+    confirmationEmailStatus: { $in: ["sent", "pending"] },
+    createdAt: { $gte: new Date(Date.now() - ONE_HOUR_MS) },
+  }),
   saveLead: (record) => Lead.create(record),
   startConsoleIntake,
+  deliverNotification,
+  emitPortalEvent,
+  operationalRecipient: () => portalEventInternals.operationalRecipient(),
+  confirmationThrottle,
 };
 
 export async function createLead(req, res) {
@@ -60,6 +77,11 @@ export async function createLead(req, res) {
       });
     }
 
+    // Read before saving: the new lead itself would otherwise match.
+    const recentConfirmation = await Promise.resolve()
+      .then(() => leadControllerInternals.findRecentConfirmation(payload.email))
+      .catch(() => null);
+
     const lead = await leadControllerInternals.saveLead({
       ...payload,
       ip: req.ip,
@@ -67,8 +89,8 @@ export async function createLead(req, res) {
     });
     // Only a genuine new lead reaches this point. The copy is bounded, never throws and never changes the response.
     consoleIntake = leadControllerInternals.startConsoleIntake(lead);
-    const internalRecipients = [portalEventInternals.operationalRecipient()];
-    const notificationPromise = deliverNotification({
+    const internalRecipients = [leadControllerInternals.operationalRecipient()];
+    const notificationPromise = leadControllerInternals.deliverNotification({
       type: "contact_notification",
       relatedEntityType: "Lead",
       relatedEntityId: lead._id,
@@ -78,9 +100,12 @@ export async function createLead(req, res) {
       metadata: { source: lead.source, sourceTitle: lead.sourceTitle, sourceUrl: lead.sourceUrl },
     });
     const isInternalAddress = internalRecipients.includes(lead.email);
-    const confirmationPromise = isInternalAddress
+    const sendConfirmation = !isInternalAddress
+      && !recentConfirmation
+      && leadControllerInternals.confirmationThrottle.take(lead.email);
+    const confirmationPromise = !sendConfirmation
       ? Promise.resolve({ status: "skipped" })
-      : deliverNotification({
+      : leadControllerInternals.deliverNotification({
         type: "contact_confirmation",
         relatedEntityType: "Lead",
         relatedEntityId: lead._id,
@@ -95,7 +120,7 @@ export async function createLead(req, res) {
     lead.confirmationEmailStatus = confirmationLog.status;
     await lead.save();
 
-    await emitPortalEvent({
+    await leadControllerInternals.emitPortalEvent({
       type: 'lead_created', category: 'leads', title: `New website lead - ${lead.businessName || lead.name}`,
       message: `${lead.inquiryType || 'Website inquiry'} was saved for Administrator review.`,
       relatedEntityType: 'Lead', relatedEntityId: String(lead._id), actionUrl: '/admin/leads',

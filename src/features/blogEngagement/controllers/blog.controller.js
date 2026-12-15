@@ -13,6 +13,7 @@ import {
   subscriptionConfirmationEmail,
   subscriptionNotificationEmail,
 } from "../../../lib/emailTemplates.js";
+import { createRecipientThrottle, ONE_HOUR_MS } from "../../../lib/recipientThrottle.js";
 
 const SHARE_PLATFORMS = new Set(["copy_link", "linkedin", "facebook", "whatsapp", "email", "native"]);
 const SHARE_EVENTS = new Set(["share_option_selected", "native_share_completed"]);
@@ -257,6 +258,31 @@ export async function recordShare(req, res) {
   }
 }
 
+// A pending subscriber gets at most one confirmation email per hour. Repeat
+// requests keep the link that was already sent (its token is not rotated).
+const SUBSCRIPTION_CONFIRMATION_TTL_MS = 24 * 60 * 60 * 1000;
+const subscriptionConfirmationThrottle = createRecipientThrottle({ windowMs: ONE_HOUR_MS });
+
+/**
+ * True when this pending subscriber already received (or is receiving) a
+ * confirmation in the last hour. The durable signal is the stored expiry,
+ * which is always "sent time + 24 h"; the in-memory throttle covers the gap
+ * while the Sheets row cache is stale.
+ */
+export function subscriptionConfirmationRecentlySent(subscriber, {
+  now = Date.now(),
+  throttle = subscriptionConfirmationThrottle,
+} = {}) {
+  if (!subscriber || subscriber.status !== "pending" || !subscriber.confirmationTokenHash) return false;
+  const expiresAt = new Date(subscriber.confirmationExpiresAt || 0).getTime();
+  const sentAt = expiresAt - SUBSCRIPTION_CONFIRMATION_TTL_MS;
+  const durable = Number.isFinite(expiresAt)
+    && expiresAt > 0
+    && now - sentAt < ONE_HOUR_MS
+    && ["sent", "pending"].includes(subscriber.confirmationEmailStatus);
+  return durable || throttle.recentlySent(subscriber.email);
+}
+
 function tokenPair() {
   const token = crypto.randomBytes(32).toString("base64url");
   return { token, hash: crypto.createHash("sha256").update(token).digest("hex") };
@@ -275,29 +301,34 @@ export async function startSubscription(req, res) {
       return res.status(200).json({ ok: true, status: "active", alreadySubscribed: true });
     }
 
-    const confirmation = tokenPair();
-    const unsubscribe = tokenPair();
+    const throttled = subscriptionConfirmationRecentlySent(subscriber);
+    const confirmation = throttled ? null : tokenPair();
+    const unsubscribe = throttled ? null : tokenPair();
     if (!subscriber) subscriber = new BlogSubscriber({ email });
     subscriber.status = "pending";
     subscriber.sourceBlogSlug = article.blogSlug;
     subscriber.sourceBlogTitle = article.blogTitle;
     subscriber.sourceBlogUrl = article.blogUrl;
-    subscriber.confirmationTokenHash = confirmation.hash;
-    subscriber.confirmationExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    subscriber.unsubscribeTokenHash = unsubscribe.hash;
-    subscriber.unsubscribedAt = null;
+    if (!throttled) {
+      subscriber.confirmationTokenHash = confirmation.hash;
+      subscriber.confirmationExpiresAt = new Date(Date.now() + SUBSCRIPTION_CONFIRMATION_TTL_MS);
+      subscriber.unsubscribeTokenHash = unsubscribe.hash;
+      subscriber.unsubscribedAt = null;
+      subscriptionConfirmationThrottle.take(email);
+    }
     await subscriber.save();
 
+    const eventKey = confirmation ? confirmation.hash.slice(0, 12) : crypto.randomBytes(6).toString("hex");
     const [notificationLog, confirmationLog] = await Promise.all([
       deliverNotification({
         type: "blog_subscription_started",
         relatedEntityType: "BlogSubscriber",
         relatedEntityId: subscriber._id,
         message: subscriptionNotificationEmail(subscriber, "started"),
-        dedupeKey: `subscription-started:${subscriber._id}:${confirmation.hash.slice(0, 12)}`,
+        dedupeKey: `subscription-started:${subscriber._id}:${eventKey}`,
         metadata: { blogSlug: article.blogSlug, blogTitle: article.blogTitle, blogUrl: article.blogUrl, eventLabel: "started" },
       }),
-      deliverNotification({
+      throttled ? Promise.resolve({ status: "skipped" }) : deliverNotification({
         type: "blog_subscription_confirmation",
         relatedEntityType: "BlogSubscriber",
         relatedEntityId: subscriber._id,
@@ -308,7 +339,7 @@ export async function startSubscription(req, res) {
       }),
     ]);
     subscriber.notificationEmailStatus = notificationLog.status;
-    subscriber.confirmationEmailStatus = confirmationLog.status;
+    if (!throttled) subscriber.confirmationEmailStatus = confirmationLog.status;
     await subscriber.save();
 
     return res.status(201).json({
