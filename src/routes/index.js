@@ -39,6 +39,7 @@ import siteAuditRoutes from "../features/siteAudit/routes.js";
 
 import { aurelContactHandler } from "../lib/aurelContact.js";
 import { cachePublicRead } from "../lib/publicCache.js";
+import { feedbackHandler, feedbackLimiter } from "../features/feedback/feedback.js";
 
 const router = Router();
 
@@ -52,6 +53,9 @@ export const aurelContactLimiter = rateLimit({
   message: { error: "Too many requests. Please try again later or email admin@mspixelpulse.com." },
 });
 router.post("/aurel-contact", aurelContactLimiter, aurelContactHandler());
+
+// Home-page feedback form: owner notification only (see features/feedback).
+router.post("/feedback", feedbackLimiter, feedbackHandler());
 
 // Auth
 router.use("/auth", authFeatureRoutes);
