@@ -40,6 +40,7 @@ import siteAuditRoutes from "../features/siteAudit/routes.js";
 import { aurelContactHandler } from "../lib/aurelContact.js";
 import { cachePublicRead } from "../lib/publicCache.js";
 import { feedbackHandler, feedbackLimiter } from "../features/feedback/feedback.js";
+import { dailyHealthHandler } from "../features/cron/dailyHealth.js";
 
 const router = Router();
 
@@ -56,6 +57,9 @@ router.post("/aurel-contact", aurelContactLimiter, aurelContactHandler());
 
 // Home-page feedback form: owner notification only (see features/feedback).
 router.post("/feedback", feedbackLimiter, feedbackHandler());
+
+// Vercel Cron (vercel.json): owner-only daily health check, CRON_SECRET required.
+router.get("/cron/daily-health", dailyHealthHandler());
 
 // Auth
 router.use("/auth", authFeatureRoutes);
