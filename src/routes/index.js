@@ -1,6 +1,7 @@
 import { publicOnboardingRouter } from '../features/academy/onboarding.js';
 // backend/src/routes/index.js
 import { Router } from "express";
+import rateLimit from "express-rate-limit";
 
 // Existing feature mounts
 import authFeatureRoutes from "../features/auth/routes/index.js";
@@ -37,9 +38,28 @@ import notificationRoutes from "../features/notifications/routes/index.js";
 import siteAuditRoutes from "../features/siteAudit/routes.js";
 
 import { aurelContactHandler } from "../lib/aurelContact.js";
+import { cachePublicRead } from "../lib/publicCache.js";
+import { feedbackHandler, feedbackLimiter } from "../features/feedback/feedback.js";
+import { dailyHealthHandler } from "../features/cron/dailyHealth.js";
 
 const router = Router();
-router.post("/aurel-contact", aurelContactHandler());
+
+// Each accepted request makes an upstream intake call and emails the owner, so
+// it is limited per IP like the other public forms (in-memory, per instance).
+export const aurelContactLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many requests. Please try again later or email admin@mspixelpulse.com." },
+});
+router.post("/aurel-contact", aurelContactLimiter, aurelContactHandler());
+
+// Home-page feedback form: owner notification only (see features/feedback).
+router.post("/feedback", feedbackLimiter, feedbackHandler());
+
+// Vercel Cron (vercel.json): owner-only daily health check, CRON_SECRET required.
+router.get("/cron/daily-health", dailyHealthHandler());
 
 // Auth
 router.use("/auth", authFeatureRoutes);
@@ -49,8 +69,9 @@ router.use("/academy", publicCertificateRouter(), publicOnboardingRouter(), acad
 router.use("/admin", adminFeatureRoutes);
 
 // Projects (list/detail)
-router.get("/public/projects", listPublicProjects);
-router.get("/public/projects/:slug", getPublicProject);
+// Public portfolio data is CDN-cached on 200 only (see lib/publicCache.js).
+router.get("/public/projects", cachePublicRead, listPublicProjects);
+router.get("/public/projects/:slug", cachePublicRead, getPublicProject);
 router.use("/projects", projectFeatureRoutes);
 
 // Free website audit (public, rate limited; see features/siteAudit)
@@ -74,7 +95,7 @@ router.use("/users", userProfileRoutes);
 // Public lead capture and blog engagement
 router.use("/contact", leadRoutes);
 router.use("/blog-engagement", blogEngagementRoutes);
-router.use("/content", contentRoutes);
+router.use("/content", cachePublicRead, contentRoutes);
 router.use("/testimonials", testimonialRoutes);
 router.use("/support", supportRoutes);
 router.use("/notifications", notificationRoutes);
