@@ -9,6 +9,7 @@ import {
 import blogEngagementAdminRoutes from '../../blogEngagement/routes/admin.js';
 import { archiveContent, createContent, listContent, updateContent } from '../controllers/content.controller.js';
 import testimonialAdminRoutes from '../../testimonials/routes/admin.js';
+import { leadStatsHandler } from '../../leads/stats.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('admin'));
@@ -28,6 +29,7 @@ router.patch('/users/:userId/reject', rejectUser);   // <— add this
 router.patch('/users/:userId/role', updateRole);
 
 router.get('/leads', listLeads);
+router.get('/leads/stats', leadStatsHandler);
 router.patch('/leads/:leadId', updateLead);
 router.delete('/leads/:leadId', archiveLead);
 
