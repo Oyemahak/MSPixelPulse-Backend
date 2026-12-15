@@ -7,8 +7,10 @@ import {
   campaignSummary,
   cleanLandingPage,
   cleanReferrer,
+  isUnverifiedPhone,
   normalizePhone,
   parseContactSubmission,
+  phoneAsEntered,
   preferredContactOf,
 } from "./contactFields.js";
 import { canForwardToConsole, createLead, leadControllerInternals, recentDuplicateFilter } from "./controllers/lead.controller.js";
@@ -28,6 +30,18 @@ test("phone numbers are normalized to a display form and validated", () => {
   for (const bad of ["555 010", "+1234567890123456", "416-555-0100 x5", "4165550100+", "+ +4165550100", "phone", "416/555/0100"]) {
     assert.equal(normalizePhone(bad), null, bad);
   }
+});
+
+test("a phone kept as entered is sanitized, capped at 40 characters and flagged unverified", () => {
+  assert.equal(phoneAsEntered("416-555-0100 ext. 5"), "416-555-0100 ext 5");
+  assert.equal(phoneAsEntered("(416) 555-0100 Extension 22"), "(416) 555-0100 ext 22");
+  assert.equal(phoneAsEntered("416 555 0100 x12 #3"), "416 555 0100 x12 #3");
+  assert.equal(phoneAsEntered("<b>416</b> 555 0100"), "416 555 0100");
+  assert.equal(phoneAsEntered("call me"), "");
+  assert.equal(phoneAsEntered("1".repeat(60)).length, 40);
+  assert.equal(isUnverifiedPhone("416-555-0100 ext 5"), true);
+  assert.equal(isUnverifiedPhone("416 555 0100"), false);
+  assert.equal(isUnverifiedPhone(""), false);
 });
 
 test("landing page and referrer keep only a path or origin + path", () => {

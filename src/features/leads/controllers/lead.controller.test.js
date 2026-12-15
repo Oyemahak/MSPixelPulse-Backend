@@ -268,11 +268,18 @@ test("invalid email, invalid phone and neither are rejected with a clear message
     assert.equal(badEmail.body.field, "email");
     assert.match(badEmail.body.error, /valid email/);
 
-    for (const phone of ["12345", "1234567890123456", "416-555-0100 ext 5", "call me", "416+5550100", "++14165550100"]) {
-      const res = await submit({ email: "visitor@example.com", phone });
+    // Phone is the only contact method: an invalid phone is rejected.
+    for (const phone of ["abc", "12345", "1234567890123456", "416-555-0100 ext 5", "call me", "416+5550100", "++14165550100"]) {
+      const res = await submit({ phone });
       assert.equal(res.statusCode, 400, phone);
       assert.equal(res.body.field, "phone", phone);
       assert.match(res.body.error, /valid phone number/);
+    }
+    // Phone is the chosen method: an invalid phone is rejected even with a valid email.
+    for (const preferredContact of ["phone", "text"]) {
+      const res = await submit({ email: "visitor@example.com", phone: "416-555-0100 ext 5", preferredContact });
+      assert.equal(res.statusCode, 400, preferredContact);
+      assert.equal(res.body.field, "phone");
     }
 
     for (const body of [{}, { name: "Example", message: "Hello" }, { email: "   ", phone: "  " }]) {
@@ -411,5 +418,54 @@ test("flattened meta.* / attribution.* keys and nested objects are accepted", as
     assert.equal(nested.package, "starter");
     assert.equal(nested.referrer, "https://example.org/blog/post");
     assert.deepEqual(nested.attribution, { utm_campaign: "winter", gclid: "g-1" });
+  });
+});
+
+test("backward compatibility: a valid email keeps the lead when the phone box holds free text", async () => {
+  await withCapture(async (sent, captured) => {
+    const res = await submit({ ...validBody, phone: "416-555-0100 ext 5" });
+    assert.equal(res.statusCode, 201);
+    assert.equal(res.body.ok, true);
+    const [record] = captured.saved;
+    assert.equal(record.phone, "416-555-0100 ext 5", "kept as entered, not normalized");
+    assert.equal(record.preferredContact, "email");
+    const [notification] = ofType(sent, "contact_notification");
+    assert.match(notification.message.text, /Phone: 416-555-0100 ext 5 \(phone as entered, unverified\)/);
+    assert.equal(ofType(sent, "contact_confirmation").length, 1);
+
+    // preferredContact=email explicitly behaves the same; junk is stripped and capped.
+    const second = await submit({ email: "other@example.com", phone: "  (416) 555-0100 Extension 22 <script>  ", preferredContact: "email" });
+    assert.equal(second.statusCode, 201);
+    assert.equal(captured.saved[1].phone, "(416) 555-0100 ext 22");
+
+    // Free text without a digit is dropped rather than stored.
+    const third = await submit({ email: "third@example.com", phone: "call me" });
+    assert.equal(third.statusCode, 201);
+    assert.equal(captured.saved[2].phone, "");
+
+    // A valid phone next to an email is still normalized, with no unverified note.
+    await submit({ email: "fourth@example.com", phone: "(416) 555-0100" });
+    assert.equal(captured.saved[3].phone, "416 555 0100");
+    assert.doesNotMatch(ofType(sent, "contact_notification")[3].message.text, /unverified/);
+  });
+});
+
+test("phone-only with an invalid phone is rejected", async () => {
+  await withCapture(async (sent, captured) => {
+    const res = await submit({ phone: "abc" });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.field, "phone");
+    assert.equal(captured.saved.length, 0);
+    assert.equal(sent.length, 0);
+  });
+});
+
+test("preferredContact=phone with an invalid phone and a valid email is rejected on the phone", async () => {
+  await withCapture(async (sent, captured) => {
+    const res = await submit({ email: "visitor@example.com", phone: "416-555-0100 ext 5", preferredContact: "phone" });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.field, "phone");
+    assert.match(res.body.error, /valid phone number/);
+    assert.equal(captured.saved.length, 0);
   });
 });

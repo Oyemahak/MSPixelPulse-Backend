@@ -3,6 +3,7 @@ import {
   PREFERRED_CONTACT_LABELS,
   attributionObject,
   campaignSummary,
+  isUnverifiedPhone,
   preferredContactOf,
 } from "../features/leads/contactFields.js";
 
@@ -31,7 +32,12 @@ export function contactNotificationEmail(lead) {
         { label: "Preferred contact", value: contactPreference(lead) },
         { label: "Name", value: name || "Not provided" },
         { label: "Email", value: lead.email || "Not provided" },
-        { label: "Phone", value: lead.phone || "Not provided" },
+        {
+          label: "Phone",
+          value: !lead.phone
+            ? "Not provided"
+            : `${lead.phone}${isUnverifiedPhone(lead.phone) ? " (phone as entered, unverified)" : ""}`,
+        },
         { label: "Business", value: lead.businessName || "Not provided" },
         { label: "Interested in", value: lead.interestLabel || "" },
         { label: "Package", value: lead.package || "" },

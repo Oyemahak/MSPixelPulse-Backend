@@ -62,6 +62,33 @@ export function normalizePhone(value) {
   return `${raw.startsWith("+") ? "+" : ""}${groups.join(" ")}`;
 }
 
+const UNVERIFIED_PHONE_MAX_LENGTH = 40;
+
+/**
+ * A phone kept "as entered" next to a valid email: only digits, spaces,
+ * + ( ) - . # x and the word "ext" survive; whitespace is collapsed and the
+ * result capped at 40 characters. Returns "" when no digit is left.
+ * "416-555-0100 ext. 5" -> "416-555-0100 ext 5".
+ */
+export function phoneAsEntered(value) {
+  const marker = "\u0001";
+  const kept = cleanText(value, 200)
+    .toLowerCase()
+    .replace(/ext(?:ension)?\.?/g, ` ${marker} `)
+    .replace(/[^0-9+()\-.\s#x\u0001]/g, "")
+    .replace(/\u0001/g, "ext")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, UNVERIFIED_PHONE_MAX_LENGTH)
+    .trim();
+  return /\d/.test(kept) ? kept : "";
+}
+
+/** True when a stored phone is not in the validated form (kept as entered). */
+export function isUnverifiedPhone(value) {
+  return Boolean(value) && normalizePhone(value) === null;
+}
+
 /** Digits only, for duplicate matching ("+1 416 555 0100" -> "14165550100"). */
 export function phoneDigits(value) {
   return String(value ?? "").replace(/\D/g, "");
@@ -146,18 +173,26 @@ export function parseContactSubmission(body = {}) {
   if (email && !isValidEmail(email)) {
     return { error: "Please enter a valid email address.", field: "email" };
   }
-  const phone = normalizePhone(rawPhone);
+  const requestedMethod = cleanText(bodyField(source, "preferredContact", ["preferred_contact"]), 20).toLowerCase();
+  let phone = normalizePhone(rawPhone);
   if (phone === null) {
-    return {
-      error: "Please enter a valid phone number: 7 to 15 digits, using only numbers, spaces and + ( ) - .",
-      field: "phone",
-    };
+    // Backward compatibility: forms already deployed send the phone box verbatim
+    // (for example "416-555-0100 ext 5"). When a valid email is the way to reach
+    // the visitor, keep the lead and store the phone as entered (sanitized,
+    // unverified). The phone must be valid only when it is the sole contact
+    // method or the chosen one.
+    if (!email || requestedMethod === "phone" || requestedMethod === "text") {
+      return {
+        error: "Please enter a valid phone number: 7 to 15 digits, using only numbers, spaces and + ( ) - .",
+        field: "phone",
+      };
+    }
+    phone = phoneAsEntered(rawPhone);
   }
   if (!email && !phone) {
     return { error: "Please share an email address or a phone number so we can reach you.", field: "contact" };
   }
 
-  const requestedMethod = cleanText(bodyField(source, "preferredContact", ["preferred_contact"]), 20).toLowerCase();
   // An unknown value falls back to the default rather than losing the lead.
   const preferredContact = PREFERRED_CONTACT_METHODS.includes(requestedMethod)
     ? requestedMethod
