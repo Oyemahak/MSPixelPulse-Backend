@@ -78,13 +78,28 @@
     return layer;
   }
 
+  // A drawing can mark a part with data-spot="name". Its place is measured where the browser actually drew it, so the
+  // ring follows the words around it (a button inside a sentence moves when the sentence changes). The numbers in
+  // the drawing's spots list are kept as the fallback, and for parts that are hidden at the moment.
+  function measured(layer, name) {
+    const spot = layer.spots[name];
+    const part = layer.canvas.querySelector(`[data-spot="${name}"]`);
+    if (!part) return spot;
+    const frame = layer.canvas.getBoundingClientRect(), rect = part.getBoundingClientRect();
+    if (!rect.width || !rect.height || !frame.width) return spot;
+    const unit = layer.size.width / frame.width;
+    return { x: (rect.left - frame.left) * unit, y: (rect.top - frame.top) * unit, w: rect.width * unit, h: rect.height * unit, text: spot?.text ?? part.dataset.spotLabel ?? '' };
+  }
+
   function place(layer, show, instant) {
     if (!layer.canvas) return;
     const box = layer.parentElement.getBoundingClientRect();
     const { width, height } = layer.size;
     const fit = Math.min(box.width / width, box.height / height);
     const tall = config.format === 'tall';
-    const spot = show.focus ? layer.spots[show.focus] : null;
+    const art = layer.canvas.querySelector('.art');
+    if (art) art.dataset.state = show.state || '';
+    const spot = show.focus ? measured(layer, show.focus) : null;
     let scale = fit, cx = width / 2, cy = height / 2;
     if (spot && show.zoom !== false) {
       const margin = typeof show.zoom === 'number' ? show.zoom : 2.3;
@@ -95,8 +110,6 @@
     const tx = clamp(cx, width, box.width), ty = clamp(cy, height, box.height);
     const set = () => { layer.canvas.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`; layer.canvas.style.setProperty('--s', scale); };
     if (instant) { layer.canvas.style.transition = 'none'; set(); flush(); layer.canvas.style.transition = ''; } else set();
-    const art = layer.canvas.querySelector('.art');
-    if (art) art.dataset.state = show.state || '';
     const ring = layer.ring;
     if (spot) {
       const pad = 10 / scale;
@@ -104,6 +117,10 @@
       const tag = ring.firstChild;
       tag.textContent = show.label === false ? '' : (show.label ?? spot.text ?? '');
       tag.className = (spot.y * scale + ty) > 90 ? 'above' : 'below';
+      // A label starts at the ring's left edge; near the right side of the picture it would be cut off, so it ends at
+      // the ring's right edge instead.
+      const tagRight = (spot.x - pad) * scale + tx + tag.offsetWidth * scale;
+      if (tag.textContent && tagRight > box.width - 12) tag.classList.add('end');
       if (!ring.classList.contains('on') || instant) { ring.style.transition = 'none'; position(); flush(); ring.style.transition = ''; } else position();
       ring.classList.add('on');
     } else ring.classList.remove('on');

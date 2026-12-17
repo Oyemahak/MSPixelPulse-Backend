@@ -156,6 +156,37 @@ function frame(s, slide, index, total) {
 
 const top = 172, bottom = 632;
 
+// Where each numbered circle goes beside its highlighted box. Small boxes sit side by side in screenshots (a tab, a
+// button), so a fixed corner would stack the numbers on top of each other or cover the thing being pointed at. Each
+// number takes the first spot that keeps it inside the picture card, off every other number and off every other
+// box; if none is completely clear, the spot that covers least is used.
+export function markBadgeSpots(boxes, area, size = 40) {
+  const half = size / 2, gap = 6, placed = [];
+  const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  return boxes.map(([x, y, w, h, side], index) => {
+    const short = h < size * 1.5;
+    const corners = [[x - half, y - half], [x + w - half, y - half], [x - half, y + h - half], [x + w - half, y + h - half]];
+    if (side === 'right') corners.unshift(corners.splice(1, 1)[0]);
+    const outside = [[x - size - gap, y + h / 2 - half], [x + w + gap, y + h / 2 - half], [x + w / 2 - half, y - size - gap], [x + w / 2 - half, y + h + gap],
+      [x - half, y + h + gap], [x + w - half, y + h + gap], [x - half, y - size - gap], [x + w - half, y - size - gap],
+      [x + w / 2 - half, y + h + gap * 2 + size], [x + w / 2 - half, y - size * 2 - gap * 2]];
+    // A short box (a tab, a menu row) is mostly hidden by a number on its corner, so it is numbered from outside.
+    const choices = short ? [...outside, ...corners] : [...corners, ...outside];
+    let best = null;
+    for (const [bx, by] of choices) {
+      const spot = { x: bx, y: by, w: size, h: size };
+      if (bx < area.x || by < area.y || bx + size > area.x + area.w || by + size > area.y + area.h) continue;
+      const hits = placed.reduce((sum, other) => sum + overlap(spot, { x: other.x - gap, y: other.y - gap, w: size + gap * 2, h: size + gap * 2 }) * 4, 0)
+        + boxes.reduce((sum, [ox, oy, ow, oh], other) => other === index ? sum : sum + overlap(spot, { x: ox, y: oy, w: ow, h: oh }), 0);
+      if (!best || hits < best.hits) best = { ...spot, hits };
+      if (!hits) break;
+    }
+    best ??= { x: x - half, y: y - half };
+    placed.push(best);
+    return [best.x, best.y];
+  });
+}
+
 const layouts = {
   cover(s, d) {
     s.rect(640, 0, 640, H, c.brandSoft).circle(1010, -120, 420, 'D6DDF8').circle(560, 520, 300, c.peach);
@@ -193,13 +224,15 @@ const layouts = {
       s.img(d.image, box.x, box.y, box.w, box.h);
     }
     s.text(x + pad, y + h - 46, w - pad * 2, 34, d.art || d.drawn ? 'Illustration' : 'Real screenshot from a Mac', { size: 16, color: c.muted });
-    (d.marks ?? []).forEach((mark, index) => {
+    // An anchor may ask for its number on the right; markBadgeSpots keeps every number clear of the others.
+    const marks = (d.marks ?? []).map((mark, index) => {
       const spot = mark.at ? anchors[mark.at] : null;
-      if (mark.at && !spot) return;
-      // An anchor may ask for its number on the right, so neighbouring numbers do not sit on top of each other.
-      const [mx, my, mw, mh, side] = spot ?? [box.x + mark.x * box.w, box.y + mark.y * box.h, mark.w * box.w, mark.h * box.h];
-      s.rect(mx, my, mw, mh, null, { r: 10, stroke: c.mark, sw: 5 }).badge(side === 'right' ? mx + mw - 20 : mx - 20, my - 20, index + 1, 40);
-    });
+      if (mark.at && !spot) return null;
+      return { index, box: spot ?? [box.x + mark.x * box.w, box.y + mark.y * box.h, mark.w * box.w, mark.h * box.h] };
+    }).filter(Boolean);
+    const badges = markBadgeSpots(marks.map((mark) => mark.box), { x: x + 4, y: y + 4, w: w - 8, h: h - 8 });
+    marks.forEach(({ box: [mx, my, mw, mh] }) => s.rect(mx, my, mw, mh, null, { r: 10, stroke: c.mark, sw: 5 }));
+    marks.forEach(({ index }, n) => s.badge(badges[n][0], badges[n][1], index + 1, 40));
     const rows = d.legend ?? [], row = Math.min(112, (h - (rows.length - 1) * 14) / Math.max(rows.length, 1));
     rows.forEach((item, index) => {
       const ry = y + index * (row + 14);
@@ -212,7 +245,8 @@ const layouts = {
     const items = d.items.slice(0, 5), gap = 44, width = (1136 - gap * (items.length - 1)) / items.length, height = d.note ? 372 : 440;
     items.forEach((item, index) => {
       const x = 72 + index * (width + gap);
-      if (index) s.arrow(x - gap + 8, top + height / 2, x - 8, c.brand);
+      // separate: the cards are independent tips, not steps in order, so no arrows lead from one to the next.
+      if (index && !d.separate) s.arrow(x - gap + 8, top + height / 2, x - 8, c.brand);
       s.card(x, top, width, height).badge(x + 20, top + 20, index + 1);
       const icon = Math.min(112, width - 80);
       if (item.icon) s.img(item.icon, x + (width - icon) / 2, top + 62, icon, icon);
@@ -300,6 +334,7 @@ export function validatedDeck(input, has = () => true) {
     }
     if (layout === 'compare' && (items.length !== 2 || items.some((item) => !item.points?.length))) return null;
     if (layout === 'flow') return items.length >= 2 ? { ...base, items, points: list(slide.points, 4, (point) => clean(point, 90) || null) } : null;
+    if (layout === 'steps' && slide.separate === true) return items.length ? { ...base, items, separate: true } : null;
     return items.length ? { ...base, items } : null;
   });
   const title = clean(input?.title, 120);
