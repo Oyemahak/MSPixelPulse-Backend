@@ -46,7 +46,7 @@ function healthySite(overrides = {}) {
   return { fetchImpl, requested };
 }
 
-const quietLeads = async () => ({ totals: { last24Hours: 2, unrepliedOverOneBusinessDay: 0 } });
+const quietLeads = async () => ({ totals: { last24Hours: 2, unrepliedOverOneBusinessDay: 0, recentlyUnreplied: 0 } });
 
 function spyDeliver(status = 'sent') {
   const calls = [];
@@ -78,7 +78,7 @@ test('a healthy day only logs: every check passes and no email is sent', async (
   assert.equal(calls.length, 0);
   assert.ok(requested.every((r) => r.method === 'GET' && r.redirect === 'manual'));
   assert.ok(!requested.some((r) => r.url.includes('elsewhere.example')));
-  assert.deepEqual(result.leads, { last24Hours: 2, unrepliedOverOneBusinessDay: 0 });
+  assert.deepEqual(result.leads, { last24Hours: 2, unrepliedOverOneBusinessDay: 0, recentlyUnreplied: 0 });
   assert.ok(!JSON.stringify(result).includes('<html'), 'bodies are not returned');
 });
 
@@ -99,15 +99,25 @@ test('a failing check emails the owner once, dated, with counts only', async () 
   assert.equal(result.email.status, 'sent');
 });
 
-test('unreplied leads alone trigger the owner email; lead details never appear', async () => {
+test('recent unreplied leads alone trigger the owner email; lead details never appear', async () => {
   const { fetchImpl } = healthySite();
   const { calls, deliver } = spyDeliver();
-  const loadStats = async () => ({ totals: { last24Hours: 1, unrepliedOverOneBusinessDay: 2 } });
+  const loadStats = async () => ({ totals: { last24Hours: 1, unrepliedOverOneBusinessDay: 5, recentlyUnreplied: 2 } });
   const result = await runDailyHealth({ fetchImpl, loadStats, deliver, ownerRecipient: () => 'owner@example.com', now });
   assert.equal(result.ok, true);
   assert.equal(calls.length, 1);
   assert.match(calls[0].message.subject, /2 unreplied leads/);
-  assert.match(calls[0].message.text, /Still "new" after 1 business day: 2/);
+  assert.match(calls[0].message.text, /Still "new" after 1 business day: 5/);
+});
+
+test('an old backlog of open leads never sends an email on its own', async () => {
+  const { fetchImpl } = healthySite();
+  const { calls, deliver } = spyDeliver();
+  const loadStats = async () => ({ totals: { last24Hours: 0, unrepliedOverOneBusinessDay: 36, recentlyUnreplied: 0 } });
+  const result = await runDailyHealth({ fetchImpl, loadStats, deliver, ownerRecipient: () => 'owner@example.com', now });
+  assert.equal(calls.length, 0);
+  assert.equal(result.email.status, 'not-needed');
+  assert.equal(result.leads.unrepliedOverOneBusinessDay, 36);
 });
 
 test('an unreadable Leads sheet is reported, and dry runs never send', async () => {

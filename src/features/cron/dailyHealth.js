@@ -11,10 +11,13 @@
 // - /sitemap.xml and every child sitemap it lists (200 + XML);
 // - https://api.mspixelpulse.com/health (JSON, success: true);
 // - lead counts from the same aggregate function as /api/admin/leads/stats:
-//   new leads in the last 24 h and leads still "new" after one business day.
+//   new leads in the last 24 h, leads still "new" after one business day, and
+//   how many of those arrived in the last seven days.
 //
 // It emails the OWNER (the existing operational notification address) only
-// when a check fails or there are unreplied leads; otherwise it only logs.
+// when a check fails or a lead from the last seven days is unreplied; otherwise
+// it only logs. Older open leads never cause an email on their own: they stay in
+// the admin portal and in the counts, so a backlog cannot send a daily reminder.
 // It never emails leads and the email holds counts only.
 //
 // Idempotency: one email per UTC day. The in-memory guard skips a second run
@@ -159,10 +162,11 @@ export function dailyHealthEmail({ date, failures, leads, leadError }) {
   const parts = [];
   if (failures.length) parts.push(`${plural(failures.length, 'check')} failed`);
   if (leadError) parts.push('lead counts unavailable');
-  if (leads?.unrepliedOverOneBusinessDay) parts.push(plural(leads.unrepliedOverOneBusinessDay, 'unreplied lead'));
+  if (leads?.recentlyUnreplied) parts.push(plural(leads.recentlyUnreplied, 'unreplied lead'));
   const rows = [
     ...failures.map((check) => ({ label: check.name, value: `${check.detail} (${check.url})` })),
     leads ? { label: 'New leads, last 24 hours', value: String(leads.last24Hours) } : null,
+    leads ? { label: 'Unreplied, from the last 7 days', value: String(leads.recentlyUnreplied) } : null,
     leads ? { label: 'Still "new" after 1 business day', value: String(leads.unrepliedOverOneBusinessDay) } : null,
     leadError ? { label: 'Lead counts', value: leadError } : null,
   ].filter(Boolean);
@@ -192,12 +196,12 @@ export async function runDailyHealth({
     runSiteChecks(fetchImpl),
     Promise.resolve()
       .then(() => loadStats({ now }))
-      .then((stats) => ({ leads: { last24Hours: stats.totals.last24Hours, unrepliedOverOneBusinessDay: stats.totals.unrepliedOverOneBusinessDay } }))
+      .then((stats) => ({ leads: { last24Hours: stats.totals.last24Hours, unrepliedOverOneBusinessDay: stats.totals.unrepliedOverOneBusinessDay, recentlyUnreplied: stats.totals.recentlyUnreplied } }))
       .catch(() => ({ leadError: 'Could not read the Leads sheet' })),
   ]);
   const failures = checks.filter((check) => !check.ok);
   const { leads = null, leadError = null } = leadResult;
-  const needsEmail = failures.length > 0 || Boolean(leadError) || (leads?.unrepliedOverOneBusinessDay || 0) > 0;
+  const needsEmail = failures.length > 0 || Boolean(leadError) || (leads?.recentlyUnreplied || 0) > 0;
 
   let email = { status: needsEmail ? 'not-sent' : 'not-needed' };
   if (needsEmail && dryRun) email = { status: 'dry-run' };

@@ -1,5 +1,8 @@
 # Agent System Changelog
 
+## 2026-12-29
+- Daily health email: unreplied leads trigger an email only while they are less than seven days old (`recentlyUnreplied` in `src/features/leads/stats.js`). The older backlog stays in the counts and the admin portal but no longer sends a reminder every day. Failed checks and an unreadable Leads sheet still email the owner; `[MSP:LEAD]` emails for new inquiries are unchanged.
+
 ## 2026-12-15
 - CDN caching (`src/lib/publicCache.js`): `GET /api/public/projects`, `/api/public/projects/:slug` and `/api/content/:kind` (public kinds `service`, `pricing`, `proof` only) send `public, max-age=0, s-maxage=300, stale-while-revalidate=3600` on 200 responses. Never on 404/errors, non-GET, or requests with `Authorization` or the `token` session cookie. Responses keep `Vary: Origin`; admin edits can take up to 5 minutes (plus the Sheets row-cache TTL) to show. Do not add the middleware to authenticated, Academy, admin, lead, user, invoice, file or testimonial routes.
 - Abuse limits (in-memory, per warm instance): `POST /api/aurel-contact` 5 / 10 min per IP; blog subscriptions an extra 5 / hour; blog reaction and share endpoints (each emails the owner) an extra 20 / hour. Contact and blog-subscription confirmation emails go to a given address at most once per hour (`src/lib/recipientThrottle.js`, hashed addresses, plus a durable check against stored leads / the subscriber's confirmation expiry). Leads, subscriber rows and owner notifications are always kept.

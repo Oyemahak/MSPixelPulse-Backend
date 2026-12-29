@@ -12,6 +12,7 @@ import Lead, { LEAD_STATUSES } from '../../models/Lead.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
+export const RECENT_LEAD_DAYS = 7;
 const TEST_LEAD_PREFIX = 'test lead';
 
 function lower(value) {
@@ -118,6 +119,12 @@ export function isUnrepliedOverOneBusinessDay(lead, now = new Date()) {
   return businessMsBetween(created, now) > DAY_MS;
 }
 
+/** Unreplied and created in the last seven days: the ones worth a reminder email. */
+export function isRecentlyUnreplied(lead, now = new Date()) {
+  return isUnrepliedOverOneBusinessDay(lead, now)
+    && now.getTime() - leadDate(lead).getTime() <= RECENT_LEAD_DAYS * DAY_MS;
+}
+
 function monthKey(date) {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
 }
@@ -165,6 +172,7 @@ export function buildLeadStats(leads = [], { now = new Date(), months = 12 } = {
       excludedTestLeads: all.length - counted.length,
       last24Hours: dated.filter((date) => date && date.getTime() >= since24h && date <= now).length,
       unrepliedOverOneBusinessDay: counted.filter((lead) => isUnrepliedOverOneBusinessDay(lead, now)).length,
+      recentlyUnreplied: counted.filter((lead) => isRecentlyUnreplied(lead, now)).length,
       undated: dated.filter((date) => !date).length,
     },
     byMonth,
@@ -177,6 +185,7 @@ export function buildLeadStats(leads = [], { now = new Date(), months = 12 } = {
       byMonth: 'Calendar months in UTC, oldest first.',
       last24Hours: 'Counted leads created in the 24 hours before generatedAt.',
       unrepliedOverOneBusinessDay: 'Counted leads still at status "new" after more than 24 weekday hours (Monday to Friday, UTC). Status is the only reply signal stored.',
+      recentlyUnreplied: `The part of unrepliedOverOneBusinessDay created in the last ${RECENT_LEAD_DAYS} days.`,
       bySource: 'The form source each lead was saved with; unexpected values are grouped as "other".',
     },
   };

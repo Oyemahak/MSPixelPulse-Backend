@@ -4,6 +4,7 @@ import app from '../../app.js';
 import {
   buildLeadStats,
   businessMsBetween,
+  isRecentlyUnreplied,
   isUnrepliedOverOneBusinessDay,
   leadStatsHandler,
   leadStatsInternals,
@@ -34,6 +35,7 @@ test('stats are aggregate counts only and exclude TEST LEAD entries', () => {
   assert.equal(stats.totals.undated, 1);
   // Bo: Monday 07:00 -> Tuesday 13:00 is 30 weekday hours, still "new".
   assert.equal(stats.totals.unrepliedOverOneBusinessDay, 1);
+  assert.equal(stats.totals.recentlyUnreplied, 1);
 
   assert.equal(stats.byMonth.length, 12);
   assert.equal(stats.byMonth.at(-1).month, '2026-12');
@@ -55,6 +57,14 @@ test('stats are aggregate counts only and exclude TEST LEAD entries', () => {
   for (const secret of ['Ana', 'ana@example.com', '4165550000', 'private text', 'di@example.com', 'Bo Owner', 'SEO"', 'WordPress']) {
     assert.ok(!serialized.includes(secret), `response must not contain ${secret}`);
   }
+});
+
+test('a lead stops counting as recently unreplied after seven days', () => {
+  const lead = (hoursAgo) => ({ name: 'Bo Owner', status: 'new', createdAt: at(hoursAgo) });
+  assert.equal(isRecentlyUnreplied(lead(24 * 6), now), true);
+  assert.equal(isRecentlyUnreplied(lead(24 * 8), now), false);
+  assert.equal(isUnrepliedOverOneBusinessDay(lead(24 * 8), now), true);
+  assert.equal(isRecentlyUnreplied({ status: 'new', createdAt: 'not a date' }, now), false);
 });
 
 test('business-day arithmetic skips weekends', () => {
