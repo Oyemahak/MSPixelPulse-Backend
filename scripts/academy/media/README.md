@@ -97,6 +97,11 @@ differently from how they are written. The options are described at the top of `
 Extra drawings live in `pipeline/art*.js`; every drawing is captioned "Illustration". In the slide deck, mark a
 picture slide that shows a drawing rather than a screenshot with `"drawn": true` so it is captioned the same way.
 
+Inside a drawing, give the part a ring points at a `data-spot="name"` attribute (as the Renew button in `art-web.js`
+has). The ring is then placed where the browser actually drew it, so it stays right when the words around it change;
+the numbers in the drawing's `spots` list are only the fallback. In the slide deck, a `steps` slide whose cards are
+independent tips rather than steps in order takes `"separate": true`, which leaves out the arrows between the cards.
+
 ## Writing scenes by hand
 
 A `scenes.json` is a list of chapters, each a list of beats: one thing said and one thing shown. A beat can show
