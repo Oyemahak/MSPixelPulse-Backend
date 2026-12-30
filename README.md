@@ -6,9 +6,9 @@ Official MSPixelPulse backend API for authentication, users, agency projects, cl
 
 - Google Sheets is the production application database.
 - Google Drive is the production file-storage provider.
+- Academy (`src/features/academy`): courses, enrolments, quizzes, assignments, certificates and staff-reviewed lesson drafting, stored in PostgreSQL, with drafts generated through the Anthropic API.
 - Mongoose schemas remain as a temporary controller-compatibility façade; the Google provider is the configured production data source.
 - Vercel hosts the API and frontend.
-- Vercel hosts the React frontend.
 - Authentication is custom JWT auth with Authorization header support and an HTTP-only cookie.
 
 ## Stack
@@ -90,17 +90,17 @@ RESEND_API_KEY=
 RESEND_FROM_EMAIL="MSPixelPulse <info@mspixelpulse.com>"
 PUBLIC_SITE_URL=https://mspixelpulse.com
 ANONYMOUS_ID_SALT=replace-with-long-random-secret
-NOTIFICATION_RECIPIENTS=info@mspixelpulse.com,mspixelpulse@gmail.com
+NOTIFICATION_RECIPIENTS=info@example.com,notifications@example.com
 ```
 
 The backend sends through Resend over HTTPS, avoiding outbound SMTP connection delays and app-password handling. The sending domain must be verified with the provider.
 
-`info@mspixelpulse.com` remains the public business and sender-facing address. Internal contact and blog notifications are delivered to both `info@mspixelpulse.com` and `mspixelpulse@gmail.com`; recipient lists are de-duplicated. Use the per-event flags in `.env.example` to pause a notification category without disabling the underlying database action.
+`info@mspixelpulse.com` remains the public business and sender-facing address. Internal contact and blog notifications are delivered to it, to the built-in second mailbox set in `src/lib/mailer.js`, and to any addresses in `NOTIFICATION_RECIPIENTS`; recipient lists are de-duplicated. Use the per-event flags in `.env.example` to pause a notification category without disabling the underlying database action.
 
 Production super-admin seed:
 
 ```text
-SUPER_ADMIN_EMAIL=mahakpateluiux@gmail.com
+SUPER_ADMIN_EMAIL=super-admin@example.com
 SUPER_ADMIN_PASSWORD=replace-with-secure-secret
 SUPER_ADMIN_NAME=Mahak Patel
 ```
@@ -191,7 +191,7 @@ Google Drive configuration without exposing hosts, keys, passwords, or tokens.
 Protected production super admin:
 
 ```bash
-SUPER_ADMIN_EMAIL='mahakpateluiux@gmail.com' SUPER_ADMIN_PASSWORD='set-secure-value' SUPER_ADMIN_NAME='Mahak Patel' npm run seed:super-admin
+SUPER_ADMIN_EMAIL='super-admin@example.com' SUPER_ADMIN_PASSWORD='set-secure-value' SUPER_ADMIN_NAME='Mahak Patel' npm run seed:super-admin
 ```
 
 Portal demo users and sample invoice:
